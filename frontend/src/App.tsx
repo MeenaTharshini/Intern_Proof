@@ -1,3 +1,4 @@
+// ========================= APP.TSX — PART 1/3 =========================
 
 import {
   useCallback,
@@ -44,6 +45,11 @@ import {
   AlertCircle,
   Github,
   ClipboardCheck,
+  X,
+  ChevronRight,
+  Clock3,
+  Info,
+  Eye,
 } from "lucide-react";
 
 /* =========================================================
@@ -113,11 +119,7 @@ const REVIEW_STATUSES = [
    SHARED UI
 ========================================================= */
 
-function ErrorMessage({
-  children,
-}: {
-  children?: ReactNode;
-}) {
+function ErrorMessage({ children }: { children?: ReactNode }) {
   if (!children) return null;
 
   return (
@@ -128,11 +130,7 @@ function ErrorMessage({
   );
 }
 
-function SuccessMessage({
-  children,
-}: {
-  children?: ReactNode;
-}) {
+function SuccessMessage({ children }: { children?: ReactNode }) {
   if (!children) return null;
 
   return (
@@ -143,11 +141,7 @@ function SuccessMessage({
   );
 }
 
-function Loading({
-  text = "Loading…",
-}: {
-  text?: string;
-}) {
+function Loading({ text = "Loading…" }: { text?: string }) {
   return (
     <div className="loading">
       <RefreshCw size={17} />
@@ -196,9 +190,7 @@ function formatDate(value?: string) {
 }
 
 function formatValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "—";
-  }
+  if (value === null || value === undefined) return "—";
 
   if (typeof value === "boolean") {
     return value ? "Yes" : "No";
@@ -219,6 +211,37 @@ function formatValue(value: unknown): string {
   }
 
   return String(value);
+}
+
+function getStatusClass(value?: string) {
+  const status = (value || "").toLowerCase();
+
+  if (
+    status.includes("support") ||
+    status.includes("approved") ||
+    status.includes("complete")
+  ) {
+    return "status-good";
+  }
+
+  if (
+    status.includes("partial") ||
+    status.includes("pending") ||
+    status.includes("review")
+  ) {
+    return "status-pending";
+  }
+
+  if (
+    status.includes("insufficient") ||
+    status.includes("conflict") ||
+    status.includes("unavailable") ||
+    status.includes("reject")
+  ) {
+    return "status-warning";
+  }
+
+  return "status-neutral";
 }
 
 /* =========================================================
@@ -246,6 +269,26 @@ function Shell({
   onLogout: () => void;
   children: ReactNode;
 }) {
+  const location = useLocation();
+
+  const navItems = [
+    {
+      path: "/",
+      label: "Overview",
+      icon: LayoutDashboard,
+    },
+    {
+      path: "/cohorts",
+      label: "Cohorts",
+      icon: Layers,
+    },
+    {
+      path: "/submissions",
+      label: "Submissions",
+      icon: FileText,
+    },
+  ];
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -261,20 +304,25 @@ function Shell({
         </div>
 
         <nav>
-          <Link to="/">
-            <LayoutDashboard size={17} />
-            Overview
-          </Link>
+          {navItems.map((item) => {
+            const Icon = item.icon;
 
-          <Link to="/cohorts">
-            <Layers size={17} />
-            Cohorts
-          </Link>
+            const active =
+              item.path === "/"
+                ? location.pathname === "/"
+                : location.pathname.startsWith(item.path);
 
-          <Link to="/submissions">
-            <FileText size={17} />
-            Submissions
-          </Link>
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`nav-button ${active ? "active" : ""}`}
+              >
+                <Icon size={17} />
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="side-bottom">
@@ -312,9 +360,7 @@ function Shell({
           </span>
         </header>
 
-        <div className="content">
-          {children}
-        </div>
+        <div className="content">{children}</div>
       </main>
     </div>
   );
@@ -324,15 +370,12 @@ function Shell({
    AUTHENTICATION
 ========================================================= */
 
-
 function Auth({
   onLogin,
 }: {
   onLogin: (user: User) => void;
 }) {
-  const [mode, setMode] = useState<"login" | "register">(
-    "login"
-  );
+  const [mode, setMode] = useState<"login" | "register">("login");
 
   const [form, setForm] = useState({
     name: "",
@@ -364,7 +407,6 @@ function Auth({
     setError("");
 
     try {
-      // Login and registration have different request schemas.
       const endpoint =
         mode === "login" ? "/auth/login" : "/auth/register";
 
@@ -395,7 +437,6 @@ function Auth({
       setSession(data);
       onLogin(data.user);
       navigate("/", { replace: true });
-
     } catch (error: unknown) {
       setError(
         error instanceof Error
@@ -445,7 +486,6 @@ function Auth({
             <>
               <label>
                 Full name
-
                 <input
                   name="name"
                   value={form.name}
@@ -459,7 +499,6 @@ function Auth({
 
               <label>
                 Organisation
-
                 <input
                   name="organisation"
                   value={form.organisation}
@@ -474,7 +513,6 @@ function Auth({
 
           <label>
             Email address
-
             <input
               name="email"
               type="email"
@@ -487,7 +525,6 @@ function Auth({
 
           <label>
             Password
-
             <input
               name="password"
               type="password"
@@ -524,13 +561,8 @@ function Auth({
             ? "New to InternProof?"
             : "Already have an account?"}
 
-          <button
-            type="button"
-            onClick={switchMode}
-          >
-            {mode === "login"
-              ? "Create account"
-              : "Sign in"}
+          <button type="button" onClick={switchMode}>
+            {mode === "login" ? "Create account" : "Sign in"}
           </button>
         </p>
 
@@ -541,7 +573,6 @@ function Auth({
     </div>
   );
 }
-
 
 /* =========================================================
    DASHBOARD
@@ -632,9 +663,7 @@ function Dashboard() {
             YOUR EVALUATION WORKFLOW
           </span>
 
-          <h2>
-            Evidence first. Human judgement always.
-          </h2>
+          <h2>Evidence first. Human judgement always.</h2>
 
           <p>
             Collect project submissions, inspect explainable
@@ -656,9 +685,7 @@ function Dashboard() {
             "Generate report",
           ].map((item, index) => (
             <div className="workflow-row" key={item}>
-              <span>
-                {String(index + 1).padStart(2, "0")}
-              </span>
+              <span>{String(index + 1).padStart(2, "0")}</span>
               {item}
             </div>
           ))}
@@ -777,13 +804,9 @@ function Cohorts() {
       <SuccessMessage>{success}</SuccessMessage>
 
       {show && (
-        <form
-          className="panel form-grid"
-          onSubmit={create}
-        >
+        <form className="panel form-grid" onSubmit={create}>
           <label>
             Cohort name
-
             <input
               required
               minLength={2}
@@ -801,7 +824,6 @@ function Cohorts() {
 
           <label>
             Submission deadline
-
             <input
               type="date"
               value={form.deadline}
@@ -816,7 +838,6 @@ function Cohorts() {
 
           <label className="wide">
             Description
-
             <textarea
               maxLength={3000}
               value={form.description}
@@ -853,10 +874,7 @@ function Cohorts() {
       <div className="panel">
         <div className="panel-title">
           <h3>All cohorts</h3>
-
-          <span className="count">
-            {items.length} total
-          </span>
+          <span className="count">{items.length} total</span>
         </div>
 
         {loading ? (
@@ -961,7 +979,6 @@ function Submissions() {
       <div className="panel">
         <div className="panel-title">
           <h3>Received projects</h3>
-
           <span className="count">
             {items.length} submissions
           </span>
@@ -1026,6 +1043,7 @@ function Submissions() {
     </>
   );
 }
+/* ========================= APP.TSX — PART 2/3 ========================= */
 
 /* =========================================================
    EVIDENCE SOURCE DISPLAY
@@ -1037,9 +1055,7 @@ function SourceList({
   sources?: EvidenceSource[] | string[];
 }) {
   if (!sources?.length) {
-    return (
-      <small>No direct file reference recorded.</small>
-    );
+    return <small>No direct file reference recorded.</small>;
   }
 
   return (
@@ -1093,7 +1109,79 @@ function SourceList({
 }
 
 /* =========================================================
-   EVIDENCE REVIEW
+   REVIEW MODAL
+========================================================= */
+
+function ReviewModal({
+  title,
+  subtitle,
+  onClose,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="review-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <section
+        className="review-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="review-modal-title"
+      >
+        <header className="review-modal-header">
+          <div>
+            <span className="eyebrow">REVIEW DETAILS</span>
+            <h2 id="review-modal-title">{title}</h2>
+
+            {subtitle && (
+              <p>{subtitle}</p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label="Close review details"
+          >
+            <X size={19} />
+          </button>
+        </header>
+
+        <div className="review-modal-content">
+          {children}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* =========================================================
+   EVIDENCE REVIEW — COMPACT ROW + DETAIL MODAL
 ========================================================= */
 
 function EvidenceCard({
@@ -1107,6 +1195,8 @@ function EvidenceCard({
   onSaved: () => Promise<void>;
   onError: (message: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
+
   const [status, setStatus] = useState(
     evidence.evaluator_status || "Pending"
   );
@@ -1125,6 +1215,11 @@ function EvidenceCard({
     evidence.evaluator_status,
     evidence.evaluator_note,
   ]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setSuccess("");
+  }, []);
 
   async function save() {
     if (busy) return;
@@ -1166,78 +1261,164 @@ function EvidenceCard({
     }
   }
 
-  return (
-    <div className="evidence">
-      <div className="evidence-main">
-        <b>{evidence.criterion}</b>
+  const evaluatorStatus =
+    evidence.evaluator_status || "Pending";
 
-        <span className="pill">
-          System: {evidence.status}
+  return (
+    <>
+      <button
+        type="button"
+        className="review-item-row"
+        onClick={() => setOpen(true)}
+      >
+        <span className="review-item-main">
+          <strong>{evidence.criterion}</strong>
+
+          <small>
+            {evidence.explanation
+              ? evidence.explanation
+                  .replace(/\s+/g, " ")
+                  .trim()
+              : "Open to inspect the evidence and analysis."}
+          </small>
         </span>
 
-        <p>{evidence.explanation}</p>
-
-        <div className="evidence-sources">
-          <b>Evidence references</b>
-          <SourceList sources={evidence.sources} />
-        </div>
-
-        <small>
-          Method: {evidence.method || "Not specified"}
-        </small>
-      </div>
-
-      <div className="review-actions">
-        <label>
-          Evaluator decision
-
-          <select
-            value={status}
-            onChange={(event) =>
-              setStatus(event.target.value)
-            }
+        <span className="review-item-statuses">
+          <span
+            className={`review-status ${getStatusClass(
+              evidence.status
+            )}`}
           >
-            <option value="Pending">Pending</option>
+            AI: {evidence.status || "Not available"}
+          </span>
 
-            {REVIEW_STATUSES.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
+          <span
+            className={`review-status ${getStatusClass(
+              evaluatorStatus
+            )}`}
+          >
+            {evaluatorStatus === "Pending"
+              ? "Needs review"
+              : `Decision: ${evaluatorStatus}`}
+          </span>
+        </span>
 
-        <label>
-          Evaluator note
+        <ChevronRight
+          className="review-item-chevron"
+          size={17}
+        />
+      </button>
 
-          <textarea
-            value={note}
-            maxLength={3000}
-            onChange={(event) =>
-              setNote(event.target.value)
-            }
-            placeholder="Record the reasoning behind this decision."
-          />
-        </label>
-
-        <button
-          type="button"
-          className="primary"
-          onClick={() => void save()}
-          disabled={busy || status === "Pending"}
+      {open && (
+        <ReviewModal
+          title={evidence.criterion}
+          subtitle={`Criterion ID: ${evidence.criterion_id}`}
+          onClose={close}
         >
-          <Save size={15} />
-          {busy ? "Saving…" : "Save decision"}
-        </button>
+          <div className="review-detail-section">
+            <div className="review-detail-label">
+              <Info size={15} />
+              AI finding
+            </div>
 
-        <SuccessMessage>{success}</SuccessMessage>
-      </div>
-    </div>
+            <span
+              className={`review-status ${getStatusClass(
+                evidence.status
+              )}`}
+            >
+              {evidence.status || "Not available"}
+            </span>
+
+            <p className="review-detail-text">
+              {evidence.explanation ||
+                "No explanation was provided by the analysis."}
+            </p>
+
+            <small className="muted">
+              Analysis method: {evidence.method || "Not specified"}
+            </small>
+          </div>
+
+          <div className="review-detail-section">
+            <div className="review-detail-label">
+              <FileText size={15} />
+              Evidence references
+            </div>
+
+            <SourceList sources={evidence.sources} />
+          </div>
+
+          <div className="review-detail-section evaluator-decision">
+            <div className="review-detail-label">
+              <ClipboardCheck size={15} />
+              Evaluator decision
+            </div>
+
+            <p className="muted">
+              The AI finding is a suggestion. Select and save
+              your own decision for this criterion.
+            </p>
+
+            <label>
+              Decision
+              <select
+                value={status}
+                onChange={(event) =>
+                  setStatus(event.target.value)
+                }
+              >
+                <option value="Pending">Pending</option>
+
+                {REVIEW_STATUSES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Evaluator note
+              <textarea
+                value={note}
+                maxLength={3000}
+                onChange={(event) =>
+                  setNote(event.target.value)
+                }
+                placeholder="Explain the reason for your decision."
+              />
+            </label>
+
+            <div className="review-modal-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={close}
+              >
+                Close
+              </button>
+
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void save()}
+                disabled={busy || status === "Pending"}
+              >
+                <Save size={15} />
+                {busy ? "Saving…" : "Save decision"}
+              </button>
+            </div>
+
+            <SuccessMessage>{success}</SuccessMessage>
+          </div>
+        </ReviewModal>
+      )}
+    </>
   );
 }
 
 /* =========================================================
-   TECHNICAL QUESTION REVIEW
+   TECHNICAL QUESTION REVIEW — COMPACT ROW + DETAIL MODAL
 ========================================================= */
 
 function QuestionCard({
@@ -1251,6 +1432,8 @@ function QuestionCard({
   onSaved: () => Promise<void>;
   onError: (message: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
+
   const [text, setText] = useState(
     question.question || ""
   );
@@ -1266,6 +1449,11 @@ function QuestionCard({
     setText(question.question || "");
     setApproved(Boolean(question.approved));
   }, [question.question, question.approved]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setSuccess("");
+  }, []);
 
   async function save() {
     if (busy) return;
@@ -1304,60 +1492,138 @@ function QuestionCard({
   }
 
   return (
-    <div className="question">
-      <div className="question-main">
-        <span className="eyebrow">
-          {question.type || "Technical question"}
+    <>
+      <button
+        type="button"
+        className="review-item-row question-review-row"
+        onClick={() => setOpen(true)}
+      >
+        <span className="review-item-main">
+          <strong>
+            {question.question || "Untitled technical question"}
+          </strong>
+
+          <small>
+            {question.type || "Technical question"}
+            {question.basis ? ` · ${question.basis}` : ""}
+          </small>
         </span>
 
-        <textarea
-          value={text}
-          maxLength={2000}
-          onChange={(event) =>
-            setText(event.target.value)
-          }
-        />
-
-        {question.basis && (
-          <small>{question.basis}</small>
-        )}
-
-        {Array.isArray(question.evidence_paths) &&
-          question.evidence_paths.length > 0 && (
-            <small>
-              Evidence paths:{" "}
-              {question.evidence_paths.join(", ")}
-            </small>
-          )}
-      </div>
-
-      <div className="question-controls">
-        <label>
-          <input
-            type="checkbox"
-            checked={approved}
-            onChange={(event) =>
-              setApproved(event.target.checked)
-            }
-          />
-
-          Approved for evaluator use
-        </label>
-
-        <button
-          type="button"
-          className="primary"
-          onClick={() => void save()}
-          disabled={busy}
+        <span
+          className={`review-status ${
+            question.approved
+              ? "status-good"
+              : "status-pending"
+          }`}
         >
-          {busy ? "Saving…" : "Save question"}
-        </button>
+          {question.approved ? "Approved" : "Needs review"}
+        </span>
 
-        <SuccessMessage>{success}</SuccessMessage>
-      </div>
-    </div>
+        <ChevronRight
+          className="review-item-chevron"
+          size={17}
+        />
+      </button>
+
+      {open && (
+        <ReviewModal
+          title="Technical question"
+          subtitle={question.type || "Project-specific assessment"}
+          onClose={close}
+        >
+          <div className="review-detail-section">
+            <div className="review-detail-label">
+              <Info size={15} />
+              Question details
+            </div>
+
+            <label>
+              Question text
+              <textarea
+                value={text}
+                maxLength={2000}
+                onChange={(event) =>
+                  setText(event.target.value)
+                }
+              />
+            </label>
+
+            {question.basis && (
+              <div className="question-context">
+                <b>Question basis</b>
+                <p>{question.basis}</p>
+              </div>
+            )}
+
+            {Array.isArray(question.evidence_paths) &&
+              question.evidence_paths.length > 0 && (
+                <div className="question-context">
+                  <b>Related evidence paths</b>
+                  <ul>
+                    {question.evidence_paths.map(
+                      (path: string, index: number) => (
+                        <li key={`${path}-${index}`}>
+                          {path}
+                        </li>
+                      )
+                    )}
+                  </ul>
+                </div>
+              )}
+          </div>
+
+          <div className="review-detail-section">
+            <div className="review-detail-label">
+              <ClipboardCheck size={15} />
+              Evaluator approval
+            </div>
+
+            <label className="approval-toggle">
+              <input
+                type="checkbox"
+                checked={approved}
+                onChange={(event) =>
+                  setApproved(event.target.checked)
+                }
+              />
+              <span>
+                Approve this question for evaluator use
+              </span>
+            </label>
+
+            <p className="muted">
+              Review the wording and its relevance to the
+              submitted project before approving it.
+            </p>
+
+            <div className="review-modal-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={close}
+              >
+                Close
+              </button>
+
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void save()}
+                disabled={busy}
+              >
+                <Save size={15} />
+                {busy ? "Saving…" : "Save question"}
+              </button>
+            </div>
+
+            <SuccessMessage>{success}</SuccessMessage>
+          </div>
+        </ReviewModal>
+      )}
+    </>
   );
 }
+/* ========================= APP.TSX — PART 3/3 ========================= */
 
 /* =========================================================
    SUBMISSION DETAIL
@@ -1532,6 +1798,7 @@ function SubmissionDetail() {
   }
 
   const analysis = submission.analysis;
+
   const evidence: Evidence[] = Array.isArray(
     analysis?.evidence
   )
@@ -1552,6 +1819,12 @@ function SubmissionDetail() {
     evidence.length > 0 &&
     reviewedCount === evidence.length;
 
+  const pendingCount = evidence.length - reviewedCount;
+
+  const approvedQuestions = questions.filter(
+    (question: any) => Boolean(question.approved)
+  ).length;
+
   return (
     <>
       <Heading
@@ -1570,6 +1843,8 @@ function SubmissionDetail() {
 
       <ErrorMessage>{error}</ErrorMessage>
       <SuccessMessage>{success}</SuccessMessage>
+
+      {/* PROJECT INFORMATION */}
 
       <div className="panel project-meta">
         <div>
@@ -1597,6 +1872,7 @@ function SubmissionDetail() {
 
         <div>
           <small>Responsibilities</small>
+
           <b>
             {submission.responsibilities || "Not provided"}
           </b>
@@ -1659,7 +1935,7 @@ function SubmissionDetail() {
           <Empty text="Run repository analysis to create explainable evidence findings and suggested questions." />
         ) : (
           <>
-            {/* SUMMARY */}
+            {/* ANALYSIS SUMMARY */}
 
             <div className="analysis-summary">
               {Object.entries(analysis.summary || {})
@@ -1764,51 +2040,114 @@ function SubmissionDetail() {
 
             {/* EVIDENCE REVIEW */}
 
-            <div className="panel-title">
-              <h3>Evidence findings</h3>
+            <section className="review-section">
+              <div className="review-section-heading">
+                <div>
+                  <h3>Project criteria</h3>
+                  <p>
+                    Open each item to inspect its evidence
+                    and record an evaluator decision.
+                  </p>
+                </div>
 
-              <span className="count">
-                {reviewedCount}/{evidence.length} reviewed
-              </span>
-            </div>
+                <span className="count">
+                  {reviewedCount}/{evidence.length} reviewed
+                </span>
+              </div>
 
-            {!evidence.length ? (
-              <Empty text="No evidence findings were returned by the analysis." />
-            ) : (
-              evidence.map((item) => (
-                <EvidenceCard
-                  key={item.criterion_id}
-                  evidence={item}
-                  submissionId={id || ""}
-                  onSaved={load}
-                  onError={setError}
-                />
-              ))
-            )}
+              {evidence.length > 0 && (
+                <div className="review-progress">
+                  <div
+                    className="review-progress-fill"
+                    style={{
+                      width: `${
+                        (reviewedCount / evidence.length) * 100
+                      }%`,
+                    }}
+                  />
+                </div>
+              )}
 
-            {/* QUESTIONS */}
+              {!evidence.length ? (
+                <Empty text="No evidence findings were returned by the analysis." />
+              ) : (
+                <div className="review-item-list">
+                  {evidence.map((item, index) => (
+                    <EvidenceCard
+                      key={
+                        item.criterion_id ||
+                        `${item.criterion}-${index}`
+                      }
+                      evidence={item}
+                      submissionId={id || ""}
+                      onSaved={load}
+                      onError={setError}
+                    />
+                  ))}
+                </div>
+              )}
 
-            <div className="panel-title">
-              <h3>Suggested technical questions</h3>
+              {evidence.length > 0 && (
+                <div className="review-section-footer">
+                  <span>
+                    {pendingCount > 0
+                      ? `${pendingCount} criteria still need a decision`
+                      : "All evidence criteria have evaluator decisions"}
+                  </span>
 
-              <span className="count">
-                {questions.length} questions
-              </span>
-            </div>
+                  <span
+                    className={`review-status ${
+                      allReviewed
+                        ? "status-good"
+                        : "status-pending"
+                    }`}
+                  >
+                    {allReviewed
+                      ? "Review complete"
+                      : "Review in progress"}
+                  </span>
+                </div>
+              )}
+            </section>
 
-            {!questions.length ? (
-              <Empty text="No technical questions have been suggested yet." />
-            ) : (
-              questions.map((question: any) => (
-                <QuestionCard
-                  key={question.id}
-                  question={question}
-                  submissionId={id || ""}
-                  onSaved={load}
-                  onError={setError}
-                />
-              ))
-            )}
+            {/* TECHNICAL QUESTIONS */}
+
+            <section className="review-section">
+              <div className="review-section-heading">
+                <div>
+                  <h3>Technical questions</h3>
+                  <p>
+                    Review and approve project-specific
+                    questions before using them in assessment.
+                  </p>
+                </div>
+
+                <span className="count">
+                  {approvedQuestions}/{questions.length} approved
+                </span>
+              </div>
+
+              {!questions.length ? (
+                <Empty text="No technical questions have been suggested yet." />
+              ) : (
+                <div className="review-item-list">
+                  {questions.map(
+                    (question: any, index: number) => (
+                      <QuestionCard
+                        key={
+                          question.id ||
+                          `${question.question}-${index}`
+                        }
+                        question={question}
+                        submissionId={id || ""}
+                        onSaved={load}
+                        onError={setError}
+                      />
+                    )
+                  )}
+                </div>
+              )}
+            </section>
 
             {/* REPORT */}
 
@@ -1995,7 +2334,6 @@ function PublicSubmit() {
               >
                 <label>
                   Your name
-
                   <input
                     required
                     minLength={2}
@@ -2012,7 +2350,6 @@ function PublicSubmit() {
 
                 <label>
                   Email
-
                   <input
                     type="email"
                     required
@@ -2028,7 +2365,6 @@ function PublicSubmit() {
 
                 <label>
                   Project title
-
                   <input
                     required
                     minLength={3}
@@ -2045,7 +2381,6 @@ function PublicSubmit() {
 
                 <label>
                   Project description
-
                   <textarea
                     required
                     minLength={20}
@@ -2062,7 +2397,6 @@ function PublicSubmit() {
 
                 <label>
                   Public GitHub repository URL
-
                   <input
                     type="url"
                     required
@@ -2079,7 +2413,6 @@ function PublicSubmit() {
 
                 <label>
                   Technologies (comma separated)
-
                   <input
                     value={form.technologies}
                     onChange={(event) =>
@@ -2094,7 +2427,6 @@ function PublicSubmit() {
 
                 <label>
                   My responsibilities / contribution
-
                   <textarea
                     required
                     minLength={10}
@@ -2111,7 +2443,6 @@ function PublicSubmit() {
 
                 <label>
                   Documentation text (optional)
-
                   <textarea
                     maxLength={100000}
                     value={form.documentation_text}

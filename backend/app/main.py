@@ -43,7 +43,13 @@ from .security import (
     require_roles,
 )
 from .utils import now, safe_doc, safe_user, oid
-from .analysis import inspect_repo, analyse, ai_assess
+from .analysis import (
+    inspect_repo,
+    inspect_uploaded_archive,
+    RepositoryAccessError,
+    analyse,
+    ai_assess,
+)
 from .reports import build_report
 
 
@@ -594,6 +600,152 @@ async def upload_document(
     }
 
 
+
+
+# ============================================================
+# REPOSITORY ARCHIVE UPLOAD (MANUAL FALLBACK)
+# ============================================================
+
+@app.post("/api/submissions/{sid}/repository-archive")
+async def upload_repository_archive(
+    sid: str,
+    file: UploadFile = File(...),
+    user=Depends(require_roles("admin", "evaluator")),
+):
+    """
+    Accept a ZIP export when automatic GitHub retrieval is unavailable.
+
+    The ZIP is inspected without executing project code. Extracted files are
+    stored as separate MongoDB documents to avoid placing a large ZIP or a
+    complete repository snapshot inside the submission document.
+    """
+    document = await get_organisation_submission(sid, user["org_id"])
+
+    if document.get("status") == "analysing":
+        await file.close()
+        raise HTTPException(409, "Analysis is currently running. Try again after it finishes.")
+
+    filename = safe_filename(file.filename)
+    if PurePath(filename).suffix.lower() != ".zip":
+        await file.close()
+        raise HTTPException(415, "Upload a repository ZIP archive.")
+
+    raw = await read_bounded_upload(file)
+    if not raw.startswith(b"PK"):
+        raise HTTPException(415, "The uploaded file is not a valid ZIP archive.")
+
+    try:
+        snapshot = inspect_uploaded_archive(raw, document["github_url"])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    files = snapshot.pop("files", [])
+    if not files:
+        raise HTTPException(422, "The archive contains no inspectable source files.")
+
+    snapshot_id = token_urlsafe(24)
+    common_fields = {
+        "snapshot_id": snapshot_id,
+        "submission_id": str(document["_id"]),
+        "org_id": user["org_id"],
+        "created_at": now(),
+    }
+
+    file_documents = [
+        {
+            **common_fields,
+            "path": item["path"],
+            "content": item["content"],
+            "blob_sha": item.get("blob_sha"),
+            "size_bytes": item.get("size_bytes", 0),
+            "content_sha256": item.get("content_sha256"),
+        }
+        for item in files
+    ]
+
+    try:
+        await db.repository_snapshot_files.insert_many(
+            file_documents,
+            ordered=True,
+        )
+        await db.repository_snapshots.insert_one({
+            **common_fields,
+            **snapshot,
+            "file_count": len(files),
+            "archive_name": filename,
+        })
+
+        old_snapshot_id = document.get("repository_snapshot_id")
+        update_fields = {
+            "repository_snapshot_id": snapshot_id,
+            "repository_source": "uploaded_zip",
+            "repository_archive_name": filename,
+            "status": "submitted",
+            "updated_at": now(),
+        }
+
+        update = {"$set": update_fields}
+        if document.get("analysis"):
+            update["$push"] = {
+                "analysis_history": {
+                    "$each": [{
+                        "analysis": document["analysis"],
+                        "archived_at": now(),
+                        "reason": "Repository ZIP archive replaced the previous analysis basis",
+                    }],
+                    "$slice": -5,
+                }
+            }
+            update["$unset"] = {"analysis": ""}
+
+        await db.submissions.update_one(
+            {"_id": document["_id"], "org_id": user["org_id"]},
+            update,
+        )
+
+        if old_snapshot_id and old_snapshot_id != snapshot_id:
+            await db.repository_snapshot_files.delete_many({
+                "snapshot_id": old_snapshot_id,
+                "org_id": user["org_id"],
+            })
+            await db.repository_snapshots.delete_many({
+                "snapshot_id": old_snapshot_id,
+                "org_id": user["org_id"],
+            })
+
+    except Exception:
+        logger.exception("Repository archive storage failed for %s", sid)
+        await db.repository_snapshot_files.delete_many({
+            "snapshot_id": snapshot_id,
+            "org_id": user["org_id"],
+        })
+        await db.repository_snapshots.delete_many({
+            "snapshot_id": snapshot_id,
+            "org_id": user["org_id"],
+        })
+        raise HTTPException(500, "Repository archive could not be saved.") from None
+
+    await audit(user, "repository.archive_uploaded", sid, {
+        "filename": filename,
+        "files": len(files),
+        "snapshot_id": snapshot_id,
+        "commit_sha": snapshot.get("commit_sha"),
+        "inspection_complete": (
+            snapshot.get("inspection", {}).get("retrieval_complete") is True
+            and snapshot.get("inspection", {}).get("selection_complete") is True
+            and not snapshot.get("inspection", {}).get("warnings")
+        ),
+    })
+
+    return {
+        "message": "Repository ZIP uploaded and safely inspected.",
+        "snapshot_id": snapshot_id,
+        "files_inspected": len(files),
+        "repository_source": "uploaded_zip",
+        "inspection": snapshot.get("inspection", {}),
+    }
+
+
 # ============================================================
 # REPOSITORY ANALYSIS
 # ============================================================
@@ -604,6 +756,7 @@ async def run_analysis(
     user=Depends(require_roles("admin", "evaluator")),
 ):
     document = await get_organisation_submission(sid, user["org_id"])
+    previous_status = document.get("status", "submitted")
 
     # Claim the analysis operation so two evaluators cannot start it
     # simultaneously for the same submission.
@@ -621,19 +774,71 @@ async def run_analysis(
         raise HTTPException(409, "Analysis is already running.")
 
     try:
-        snapshot = await inspect_repo(document["github_url"])
+        snapshot_id = document.get("repository_snapshot_id")
+
+        if snapshot_id:
+            snapshot_record = await db.repository_snapshots.find_one({
+                "snapshot_id": snapshot_id,
+                "submission_id": str(document["_id"]),
+                "org_id": user["org_id"],
+            })
+            if not snapshot_record:
+                raise HTTPException(
+                    409,
+                    "The uploaded repository archive is no longer available. Upload it again or retry GitHub retrieval.",
+                )
+
+            stored_files = await db.repository_snapshot_files.find({
+                "snapshot_id": snapshot_id,
+                "submission_id": str(document["_id"]),
+                "org_id": user["org_id"],
+            }).sort("path", 1).to_list(1000)
+
+            snapshot = {
+                key: value
+                for key, value in snapshot_record.items()
+                if key not in {"_id", "snapshot_id", "submission_id", "org_id", "created_at"}
+            }
+            snapshot["files"] = [
+                {
+                    "path": item["path"],
+                    "content": item["content"],
+                    "blob_sha": item.get("blob_sha"),
+                    "size_bytes": item.get("size_bytes", 0),
+                    "content_sha256": item.get("content_sha256"),
+                }
+                for item in stored_files
+            ]
+            snapshot["file_count"] = len(snapshot["files"])
+            snapshot["repository_source"] = "uploaded_zip"
+
+            if not snapshot["files"]:
+                raise HTTPException(
+                    409,
+                    "The uploaded repository archive contains no stored source files. Upload it again.",
+                )
+        else:
+            snapshot = await inspect_repo(document["github_url"])
+
+        documentation_text = document.get("documentation_text", "") or ""
+        documentation_source = (
+            "student_upload" if document.get("document_name") else
+            "submission_text" if documentation_text.strip() else
+            "none"
+        )
 
         result = analyse(
             snapshot,
-            document.get("documentation_text", ""),
+            documentation_text,
             document.get("responsibilities", ""),
+            documentation_source=documentation_source,
         )
 
         try:
             result["ai_assessment"] = await ai_assess(
                 snapshot,
                 result["evidence"],
-                document.get("documentation_text", ""),
+                documentation_text,
                 document.get("responsibilities", ""),
             )
         except Exception:
@@ -641,8 +846,17 @@ async def run_analysis(
             result["ai_assessment"] = {
                 "enabled": True,
                 "status": "error",
-                "message": "AI provider request failed. Deterministic findings remain available.",
+                "message": (
+                    "AI provider request failed. Deterministic findings "
+                    "remain available."
+                ),
             }
+
+        result["assessment_sources"]["ai_assessment"] = {
+            "status": result.get("ai_assessment", {}).get("status", "error"),
+            "is_ai_generated": True,
+            "advisory_only": True,
+        }
 
         result["repository"] = {
             key: value
@@ -672,7 +886,7 @@ async def run_analysis(
                 }
             }
 
-        await db.submissions.update_one(
+        saved = await db.submissions.update_one(
             {
                 "_id": document["_id"],
                 "org_id": user["org_id"],
@@ -680,31 +894,80 @@ async def run_analysis(
             },
             update,
         )
+        if saved.modified_count == 0:
+            raise HTTPException(
+                409,
+                "Submission changed while analysis was running. Reload and retry.",
+            )
 
         await audit(user, "submission.analysed", sid, {
             "files": snapshot.get("file_count", 0),
             "commit_sha": snapshot.get("commit_sha"),
+            "repository_source": snapshot.get("repository_source", "github_api"),
             "inspection_complete": result["summary"].get("inspection_complete"),
+            "ai_status": result.get("ai_assessment", {}).get("status"),
         })
 
         return result
 
     except HTTPException:
         await db.submissions.update_one(
-            {"_id": document["_id"], "org_id": user["org_id"], "status": "analysing"},
-            {"$set": {"status": "submitted", "updated_at": now()}},
+            {
+                "_id": document["_id"],
+                "org_id": user["org_id"],
+                "status": "analysing",
+            },
+            {"$set": {"status": previous_status, "updated_at": now()}},
         )
         raise
+
+    except RepositoryAccessError as exc:
+        logger.warning("Repository retrieval unavailable for %s: %s", sid, exc)
+        await db.submissions.update_one(
+            {
+                "_id": document["_id"],
+                "org_id": user["org_id"],
+                "status": "analysing",
+            },
+            {"$set": {"status": previous_status, "updated_at": now()}},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Automatic GitHub retrieval is temporarily unavailable. "
+                "Try again later or upload a repository ZIP archive. "
+                f"Details: {str(exc)[:300]}"
+            ),
+        ) from None
+
+    except ValueError as exc:
+        logger.info("Invalid repository submission %s: %s", sid, exc)
+        await db.submissions.update_one(
+            {
+                "_id": document["_id"],
+                "org_id": user["org_id"],
+                "status": "analysing",
+            },
+            {"$set": {"status": previous_status, "updated_at": now()}},
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc)[:400],
+        ) from None
 
     except Exception:
         logger.exception("Repository analysis failed for %s", sid)
         await db.submissions.update_one(
-            {"_id": document["_id"], "org_id": user["org_id"], "status": "analysing"},
-            {"$set": {"status": "submitted", "updated_at": now()}},
+            {
+                "_id": document["_id"],
+                "org_id": user["org_id"],
+                "status": "analysing",
+            },
+            {"$set": {"status": previous_status, "updated_at": now()}},
         )
         raise HTTPException(
-            422,
-            "Repository analysis failed. Check repository access and try again.",
+            status_code=500,
+            detail="Repository analysis encountered an internal error. Existing submission data was preserved.",
         ) from None
 
 
@@ -851,8 +1114,9 @@ async def report(
         logger.exception("PDF report generation failed")
         raise HTTPException(500, "Could not generate evaluation report.") from None
 
+    report_status = "final" if review_complete(analysis) else "provisional"
     await audit(user, "report.generated", sid, {
-        "report_status": "final" if review_complete(analysis) else "provisional",
+        "report_status": report_status,
     })
 
     return StreamingResponse(
@@ -861,6 +1125,7 @@ async def report(
         headers={
             "Content-Disposition": f'attachment; filename="internproof-{sid}.pdf"',
             "Cache-Control": "no-store",
+            "X-InternProof-Report-Status": report_status,
         },
     )
 
