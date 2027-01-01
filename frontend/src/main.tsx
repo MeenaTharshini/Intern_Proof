@@ -1,0 +1,2 @@
+import { Respond, AcceptInvite } from "./Workflow";
+import React from "react"; import ReactDOM from "react-dom/client"; import {BrowserRouter} from "react-router-dom"; import App from "./App"; import "./styles.css"; ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><BrowserRouter>{location.pathname.startsWith("/respond/")?<Respond/>:location.pathname.startsWith("/invite/")?<AcceptInvite/>:<App/>}</BrowserRouter></React.StrictMode>);
