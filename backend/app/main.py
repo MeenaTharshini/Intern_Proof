@@ -51,6 +51,10 @@ from .reports import build_report
 from .workflow import router as workflow_router
 
 from .assessment import router as assessment_router
+from .quality_analysis import (
+    analyze_python_complexity,
+    analyze_maintainability,
+)
 
 logger = logging.getLogger("internproof")
 
@@ -221,7 +225,106 @@ def analysis_documentation(document):
 
     return "\n\n".join(sections)
 
+def analyze_repository_quality(snapshot):
+    """
+    Run static Python code-quality checks on inspected repository files.
+    Submitted source code is parsed, never executed.
+    """
 
+    MAX_PYTHON_FILES = 50
+    MAX_TOTAL_SOURCE_BYTES = 2 * 1024 * 1024
+    MAX_ITEMS_PER_RESULT = 100
+
+    files = snapshot.get("files", [])
+    quality_files = []
+    warnings = []
+
+    scanned = 0
+    skipped = 0
+    total_bytes = 0
+
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+
+        path = item.get("path", "")
+        content = item.get("content", "")
+
+        if not isinstance(path, str) or not path.lower().endswith(".py"):
+            continue
+
+        if not isinstance(content, str):
+            skipped += 1
+            continue
+
+        source_size = len(content.encode("utf-8"))
+
+        if scanned >= MAX_PYTHON_FILES:
+            skipped += 1
+            continue
+
+        if total_bytes + source_size > MAX_TOTAL_SOURCE_BYTES:
+            skipped += 1
+            continue
+
+        total_bytes += source_size
+        scanned += 1
+
+        try:
+            complexity = analyze_python_complexity(content)
+            maintainability = analyze_maintainability(content)
+
+            complexity_functions = complexity.get("functions", [])
+            maintainability_metrics = maintainability.get("metrics", {})
+            maintainability_findings = maintainability.get("findings", [])
+
+            quality_files.append({
+                "path": path,
+                "complexity": {
+                    **complexity,
+                    "functions": complexity_functions[:MAX_ITEMS_PER_RESULT],
+                    "truncated": (
+                        len(complexity_functions) > MAX_ITEMS_PER_RESULT
+                    ),
+                },
+                "maintainability": {
+                    **maintainability,
+                    "metrics": {
+                        "functions": maintainability_metrics.get(
+                            "functions", []
+                        )[:MAX_ITEMS_PER_RESULT],
+                        "classes": maintainability_metrics.get(
+                            "classes", []
+                        )[:MAX_ITEMS_PER_RESULT],
+                    },
+                    "findings": maintainability_findings[
+                        :MAX_ITEMS_PER_RESULT
+                    ],
+                    "truncated": (
+                        len(maintainability_findings) > MAX_ITEMS_PER_RESULT
+                        or len(maintainability_metrics.get("functions", []))
+                        > MAX_ITEMS_PER_RESULT
+                        or len(maintainability_metrics.get("classes", []))
+                        > MAX_ITEMS_PER_RESULT
+                    ),
+                },
+            })
+
+        except Exception:
+            logger.exception("Code quality analysis failed for %s", path)
+            warnings.append({
+                "path": path,
+                "message": "Code quality analysis failed for this file.",
+            })
+
+    return {
+        "status": "success",
+        "scanned_python_files": scanned,
+        "skipped_python_files": skipped,
+        "total_source_bytes": total_bytes,
+        "files": quality_files,
+        "warnings": warnings,
+    }
 def public_user_response(user):
     return safe_user(user)
 
@@ -839,6 +942,7 @@ async def run_analysis(
             analysis_documentation(document),
             document.get("responsibilities", ""),
         )
+        result["code_quality"] = analyze_repository_quality(snapshot)
 
         try:
             result["ai_assessment"] = await ai_assess(
