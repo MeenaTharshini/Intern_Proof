@@ -1,3 +1,4 @@
+
 """
 InternProof Hybrid Assessment Rubric
 Version: 2.0
@@ -14,6 +15,7 @@ Important:
 - Original criterion weights are never redistributed.
 - Company and academic tracks use the same rubric but retain
   independent assessments.
+- Project type 'other' requires custom project-specific criteria.
 """
 
 from copy import deepcopy
@@ -23,336 +25,110 @@ from typing import Any
 RUBRIC_VERSION = "2.0"
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 1. COMMON PROJECT QUALITY CRITERIA (70 POINTS)
-# ---------------------------------------------------------
+# =========================================================
 
 CORE_PROJECT_CRITERIA = [
-    {
-        "id": "PQ01",
-        "name": "Problem understanding and requirements",
-        "weight": 8,
-    },
-    {
-        "id": "PQ02",
-        "name": "Functionality and implementation",
-        "weight": 14,
-    },
-    {
-        "id": "PQ03",
-        "name": "Architecture and maintainability",
-        "weight": 10,
-    },
-    {
-        "id": "PQ04",
-        "name": "Testing and reliability",
-        "weight": 10,
-    },
-    {
-        "id": "PQ05",
-        "name": "Security and privacy",
-        "weight": 8,
-    },
-    {
-        "id": "PQ06",
-        "name": "Performance and scalability",
-        "weight": 5,
-    },
-    {
-        "id": "PQ07",
-        "name": "User experience and accessibility",
-        "weight": 5,
-    },
-    {
-        "id": "PQ08",
-        "name": "Documentation and deployment",
-        "weight": 5,
-    },
-    {
-        "id": "PQ09",
-        "name": "Innovation and practical impact",
-        "weight": 5,
-    },
+    {"id": "PQ01", "name": "Problem understanding and requirements", "weight": 8},
+    {"id": "PQ02", "name": "Functionality and implementation", "weight": 14},
+    {"id": "PQ03", "name": "Architecture and maintainability", "weight": 10},
+    {"id": "PQ04", "name": "Testing and reliability", "weight": 10},
+    {"id": "PQ05", "name": "Security and privacy", "weight": 8},
+    {"id": "PQ06", "name": "Performance and scalability", "weight": 5},
+    {"id": "PQ07", "name": "User experience and accessibility", "weight": 5},
+    {"id": "PQ08", "name": "Documentation and deployment", "weight": 5},
+    {"id": "PQ09", "name": "Innovation and practical impact", "weight": 5},
 ]
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 2. INDIVIDUAL CONTRIBUTION CRITERIA (100 POINTS)
-# ---------------------------------------------------------
+# =========================================================
 
 CONTRIBUTION_CRITERIA = [
-    {
-        "id": "IC01",
-        "name": "Responsibility alignment",
-        "weight": 20,
-    },
-    {
-        "id": "IC02",
-        "name": "Feature ownership",
-        "weight": 25,
-    },
-    {
-        "id": "IC03",
-        "name": "Implementation evidence",
-        "weight": 20,
-    },
-    {
-        "id": "IC04",
-        "name": "Collaboration and corroboration",
-        "weight": 15,
-    },
-    {
-        "id": "IC05",
-        "name": "Personal implementation explanation",
-        "weight": 20,
-    },
+    {"id": "IC01", "name": "Responsibility alignment", "weight": 20},
+    {"id": "IC02", "name": "Feature ownership", "weight": 25},
+    {"id": "IC03", "name": "Implementation evidence", "weight": 20},
+    {"id": "IC04", "name": "Collaboration and corroboration", "weight": 15},
+    {"id": "IC05", "name": "Personal implementation explanation", "weight": 20},
 ]
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 3. DEMONSTRATED COMPETENCY CRITERIA (100 POINTS)
-# ---------------------------------------------------------
+# =========================================================
 
 COMPETENCY_CRITERIA = [
-    {
-        "id": "DC01",
-        "name": "Implementation understanding",
-        "weight": 25,
-    },
-    {
-        "id": "DC02",
-        "name": "Technical reasoning",
-        "weight": 20,
-    },
-    {
-        "id": "DC03",
-        "name": "Problem-solving and debugging",
-        "weight": 20,
-    },
-    {
-        "id": "DC04",
-        "name": "Practical modification",
-        "weight": 20,
-    },
-    {
-        "id": "DC05",
-        "name": "Testing and validation",
-        "weight": 10,
-    },
-    {
-        "id": "DC06",
-        "name": "Technical communication",
-        "weight": 5,
-    },
+    {"id": "DC01", "name": "Implementation understanding", "weight": 25},
+    {"id": "DC02", "name": "Technical reasoning", "weight": 20},
+    {"id": "DC03", "name": "Problem-solving and debugging", "weight": 20},
+    {"id": "DC04", "name": "Practical modification", "weight": 20},
+    {"id": "DC05", "name": "Testing and validation", "weight": 10},
+    {"id": "DC06", "name": "Technical communication", "weight": 5},
 ]
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 4. PROJECT-SPECIFIC CRITERIA (30 POINTS)
-# ---------------------------------------------------------
+# =========================================================
 
 PROJECT_TYPE_TEMPLATES = {
     "web_full_stack": [
-        {
-            "id": "PS01",
-            "name": "Frontend and interface implementation",
-            "weight": 6,
-        },
-        {
-            "id": "PS02",
-            "name": "Backend and API implementation",
-            "weight": 8,
-        },
-        {
-            "id": "PS03",
-            "name": "Database and data integration",
-            "weight": 6,
-        },
-        {
-            "id": "PS04",
-            "name": "End-to-end application integration",
-            "weight": 5,
-        },
-        {
-            "id": "PS05",
-            "name": "Application-specific deployment",
-            "weight": 5,
-        },
+        {"id": "PS01", "name": "Frontend and interface implementation", "weight": 6},
+        {"id": "PS02", "name": "Backend and API implementation", "weight": 8},
+        {"id": "PS03", "name": "Database and data integration", "weight": 6},
+        {"id": "PS04", "name": "End-to-end application integration", "weight": 5},
+        {"id": "PS05", "name": "Application-specific deployment", "weight": 5},
     ],
-
     "ai_ml": [
-        {
-            "id": "PS01",
-            "name": "Dataset suitability and preparation",
-            "weight": 7,
-        },
-        {
-            "id": "PS02",
-            "name": "Model selection and implementation",
-            "weight": 6,
-        },
-        {
-            "id": "PS03",
-            "name": "Model evaluation and validation",
-            "weight": 7,
-        },
-        {
-            "id": "PS04",
-            "name": "Reproducibility and experiment tracking",
-            "weight": 5,
-        },
-        {
-            "id": "PS05",
-            "name": "Model integration and application",
-            "weight": 5,
-        },
+        {"id": "PS01", "name": "Dataset suitability and preparation", "weight": 7},
+        {"id": "PS02", "name": "Model selection and implementation", "weight": 6},
+        {"id": "PS03", "name": "Model evaluation and validation", "weight": 7},
+        {"id": "PS04", "name": "Reproducibility and experiment tracking", "weight": 5},
+        {"id": "PS05", "name": "Model integration and application", "weight": 5},
     ],
-
     "data_science": [
-        {
-            "id": "PS01",
-            "name": "Data acquisition and suitability",
-            "weight": 6,
-        },
-        {
-            "id": "PS02",
-            "name": "Data cleaning and preparation",
-            "weight": 6,
-        },
-        {
-            "id": "PS03",
-            "name": "Exploratory and statistical analysis",
-            "weight": 7,
-        },
-        {
-            "id": "PS04",
-            "name": "Analytical validation",
-            "weight": 6,
-        },
-        {
-            "id": "PS05",
-            "name": "Reproducibility of analysis",
-            "weight": 5,
-        },
+        {"id": "PS01", "name": "Data acquisition and suitability", "weight": 6},
+        {"id": "PS02", "name": "Data cleaning and preparation", "weight": 6},
+        {"id": "PS03", "name": "Exploratory and statistical analysis", "weight": 7},
+        {"id": "PS04", "name": "Analytical validation", "weight": 6},
+        {"id": "PS05", "name": "Reproducibility of analysis", "weight": 5},
     ],
-
     "embedded_iot": [
-        {
-            "id": "PS01",
-            "name": "Hardware integration",
-            "weight": 8,
-        },
-        {
-            "id": "PS02",
-            "name": "Firmware implementation",
-            "weight": 7,
-        },
-        {
-            "id": "PS03",
-            "name": "Device communication and connectivity",
-            "weight": 5,
-        },
-        {
-            "id": "PS04",
-            "name": "Resource and power management",
-            "weight": 5,
-        },
-        {
-            "id": "PS05",
-            "name": "Hardware safety and operating constraints",
-            "weight": 5,
-        },
+        {"id": "PS01", "name": "Hardware integration", "weight": 8},
+        {"id": "PS02", "name": "Firmware implementation", "weight": 7},
+        {"id": "PS03", "name": "Device communication and connectivity", "weight": 5},
+        {"id": "PS04", "name": "Resource and power management", "weight": 5},
+        {"id": "PS05", "name": "Hardware safety and operating constraints", "weight": 5},
     ],
-
     "mobile": [
-        {
-            "id": "PS01",
-            "name": "Platform-specific implementation",
-            "weight": 7,
-        },
-        {
-            "id": "PS02",
-            "name": "Application lifecycle management",
-            "weight": 5,
-        },
-        {
-            "id": "PS03",
-            "name": "Application state and offline handling",
-            "weight": 6,
-        },
-        {
-            "id": "PS04",
-            "name": "Device and screen compatibility",
-            "weight": 6,
-        },
-        {
-            "id": "PS05",
-            "name": "Application packaging and distribution",
-            "weight": 6,
-        },
+        {"id": "PS01", "name": "Platform-specific implementation", "weight": 7},
+        {"id": "PS02", "name": "Application lifecycle management", "weight": 5},
+        {"id": "PS03", "name": "Application state and offline handling", "weight": 6},
+        {"id": "PS04", "name": "Device and screen compatibility", "weight": 6},
+        {"id": "PS05", "name": "Application packaging and distribution", "weight": 6},
     ],
-
     "cybersecurity": [
-        {
-            "id": "PS01",
-            "name": "Threat modelling and attack-surface analysis",
-            "weight": 6,
-        },
-        {
-            "id": "PS02",
-            "name": "Security design and implementation",
-            "weight": 7,
-        },
-        {
-            "id": "PS03",
-            "name": "Security assessment methodology",
-            "weight": 6,
-        },
-        {
-            "id": "PS04",
-            "name": "Detection and incident handling",
-            "weight": 6,
-        },
-        {
-            "id": "PS05",
-            "name": "Remediation and security validation",
-            "weight": 5,
-        },
+        {"id": "PS01", "name": "Threat modelling and attack-surface analysis", "weight": 6},
+        {"id": "PS02", "name": "Security design and implementation", "weight": 7},
+        {"id": "PS03", "name": "Security assessment methodology", "weight": 6},
+        {"id": "PS04", "name": "Detection and incident handling", "weight": 6},
+        {"id": "PS05", "name": "Remediation and security validation", "weight": 5},
     ],
-
     "research_algorithmic": [
-        {
-            "id": "PS01",
-            "name": "Research question and problem formulation",
-            "weight": 6,
-        },
-        {
-            "id": "PS02",
-            "name": "Methodology and theoretical foundation",
-            "weight": 7,
-        },
-        {
-            "id": "PS03",
-            "name": "Algorithm or proposed approach",
-            "weight": 7,
-        },
-        {
-            "id": "PS04",
-            "name": "Experimental evaluation",
-            "weight": 6,
-        },
-        {
-            "id": "PS05",
-            "name": "Reproducibility and research documentation",
-            "weight": 4,
-        },
+        {"id": "PS01", "name": "Research question and problem formulation", "weight": 6},
+        {"id": "PS02", "name": "Methodology and theoretical foundation", "weight": 7},
+        {"id": "PS03", "name": "Algorithm or proposed approach", "weight": 7},
+        {"id": "PS04", "name": "Experimental evaluation", "weight": 6},
+        {"id": "PS05", "name": "Reproducibility and research documentation", "weight": 4},
     ],
 }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 5. RATING SCALE
-# ---------------------------------------------------------
+# =========================================================
 
 RATING_SCALE = {
     1: {
@@ -386,9 +162,9 @@ RATING_SCALE = {
 }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 6. EVIDENCE STRENGTH SCALE
-# ---------------------------------------------------------
+# =========================================================
 
 EVIDENCE_STRENGTH = {
     "E0": "No supporting evidence available.",
@@ -402,9 +178,9 @@ EVIDENCE_STRENGTH = {
 }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 7. ASSESSMENT TRACKS
-# ---------------------------------------------------------
+# =========================================================
 
 ASSESSMENT_TRACKS = {
     "company": {
@@ -430,24 +206,29 @@ ASSESSMENT_TRACKS = {
 }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 8. GENERAL HELPERS
-# ---------------------------------------------------------
+# =========================================================
 
-VALID_PROJECT_TYPES = set(PROJECT_TYPE_TEMPLATES.keys())
-
-VALID_TRACKS = set(ASSESSMENT_TRACKS.keys())
+VALID_PROJECT_TYPES = set(PROJECT_TYPE_TEMPLATES) | {"other"}
+VALID_TRACKS = set(ASSESSMENT_TRACKS)
 
 
 def get_project_types() -> list[str]:
-    """Return supported project types."""
+    """Return all supported project types, including 'other'."""
     return sorted(VALID_PROJECT_TYPES)
 
 
 def get_project_specific_criteria(
     project_type: str,
 ) -> list[dict[str, Any]]:
-    """Return a copy of the selected project's criteria."""
+    """Return a deep copy of the selected built-in criteria."""
+
+    if project_type == "other":
+        raise ValueError(
+            "Custom project-specific criteria are required "
+            "for project type 'other'."
+        )
 
     if project_type not in PROJECT_TYPE_TEMPLATES:
         raise ValueError(
@@ -458,51 +239,161 @@ def get_project_specific_criteria(
 
 
 def validate_project_type(project_type: str) -> bool:
-    return project_type in VALID_PROJECT_TYPES
+    return (
+        isinstance(project_type, str)
+        and project_type in VALID_PROJECT_TYPES
+    )
 
 
 def validate_track(track: str) -> bool:
-    return track in VALID_TRACKS
+    return (
+        isinstance(track, str)
+        and track in VALID_TRACKS
+    )
 
 
 def get_criterion_by_id(
     criteria: list[dict[str, Any]],
     criterion_id: str,
 ) -> dict[str, Any] | None:
-
     for criterion in criteria:
-        if criterion["id"] == criterion_id:
+        if criterion.get("id") == criterion_id:
             return criterion
 
     return None
 
 
-# ---------------------------------------------------------
-# 9. RUBRIC SNAPSHOT
-# ---------------------------------------------------------
+# =========================================================
+# 9. CRITERIA DEFINITION VALIDATION
+# =========================================================
+
+def validate_criteria_definition(
+    criteria: list[dict[str, Any]],
+    expected_total: int,
+    required_prefix: str | None = None,
+) -> None:
+    """
+    Validate a rubric definition.
+
+    Every criterion must have:
+    - Unique ID
+    - Non-empty name
+    - Positive integer weight
+
+    The sum must match the expected total.
+    """
+
+    if not isinstance(criteria, list) or not criteria:
+        raise ValueError(
+            "Criteria must be a non-empty list."
+        )
+
+    if (
+        isinstance(expected_total, bool)
+        or not isinstance(expected_total, int)
+        or expected_total <= 0
+    ):
+        raise ValueError(
+            "Expected total must be a positive integer."
+        )
+
+    seen_ids = set()
+    total = 0
+
+    for criterion in criteria:
+        if not isinstance(criterion, dict):
+            raise ValueError(
+                "Each criterion must be an object."
+            )
+
+        criterion_id = criterion.get("id")
+        name = criterion.get("name")
+        weight = criterion.get("weight")
+
+        if (
+            not isinstance(criterion_id, str)
+            or not criterion_id.strip()
+        ):
+            raise ValueError(
+                "Every criterion requires a non-empty ID."
+            )
+
+        if criterion_id in seen_ids:
+            raise ValueError(
+                f"Duplicate criterion ID: {criterion_id}"
+            )
+
+        seen_ids.add(criterion_id)
+
+        if required_prefix and not criterion_id.startswith(
+            required_prefix
+        ):
+            raise ValueError(
+                f"Criterion ID {criterion_id} must start "
+                f"with {required_prefix}."
+            )
+
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+        ):
+            raise ValueError(
+                f"Criterion {criterion_id} requires a name."
+            )
+
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, int)
+            or weight <= 0
+        ):
+            raise ValueError(
+                f"Criterion {criterion_id} must have "
+                "a positive integer weight."
+            )
+
+        total += weight
+
+    if total != expected_total:
+        raise ValueError(
+            f"Criteria weights must total {expected_total}; "
+            f"received {total}."
+        )
+
+
+# =========================================================
+# 10. RUBRIC SNAPSHOT
+# =========================================================
 
 def build_rubric_snapshot(
     project_type: str,
     project_specific_criteria: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
-    Build an immutable-style rubric snapshot for a cohort.
+    Build an immutable-style rubric snapshot.
 
-    A snapshot should be stored with the cohort/submission so
-    later rubric edits do not silently change old assessments.
+    Built-in project types use their predefined criteria
+    unless custom criteria are explicitly supplied.
 
-    Custom project-specific criteria are allowed, but must
-    total exactly 30 points.
+    Project type 'other' always requires custom criteria.
+
+    All project-specific criteria must total exactly 30.
     """
 
     if not validate_project_type(project_type):
-        raise ValueError("Invalid project type.")
+        raise ValueError(
+            f"Invalid project type: {project_type}"
+        )
 
-    specific = (
-        deepcopy(project_specific_criteria)
-        if project_specific_criteria is not None
-        else get_project_specific_criteria(project_type)
-    )
+    if project_type == "other" and not project_specific_criteria:
+        raise ValueError(
+            "Custom project-specific criteria are required "
+            "for project type 'other'."
+        )
+
+    if project_specific_criteria is not None:
+        specific = deepcopy(project_specific_criteria)
+    else:
+        specific = get_project_specific_criteria(project_type)
 
     validate_criteria_definition(
         specific,
@@ -536,86 +427,9 @@ def build_rubric_snapshot(
     return snapshot
 
 
-# ---------------------------------------------------------
-# 10. CRITERIA DEFINITION VALIDATION
-# ---------------------------------------------------------
-
-def validate_criteria_definition(
-    criteria: list[dict[str, Any]],
-    expected_total: int,
-    required_prefix: str | None = None,
-) -> None:
-    """
-    Validate a rubric definition.
-
-    Every criterion must have:
-    - Unique ID
-    - Non-empty name
-    - Positive integer weight
-
-    The sum must match the expected total.
-    """
-
-    if not isinstance(criteria, list) or not criteria:
-        raise ValueError("Criteria must be a non-empty list.")
-
-    seen_ids = set()
-    total = 0
-
-    for criterion in criteria:
-
-        if not isinstance(criterion, dict):
-            raise ValueError("Each criterion must be an object.")
-
-        criterion_id = criterion.get("id")
-        name = criterion.get("name")
-        weight = criterion.get("weight")
-
-        if not isinstance(criterion_id, str) or not criterion_id:
-            raise ValueError("Every criterion requires an ID.")
-
-        if criterion_id in seen_ids:
-            raise ValueError(
-                f"Duplicate criterion ID: {criterion_id}"
-            )
-
-        seen_ids.add(criterion_id)
-
-        if required_prefix and not criterion_id.startswith(
-            required_prefix
-        ):
-            raise ValueError(
-                f"Criterion ID {criterion_id} must start "
-                f"with {required_prefix}."
-            )
-
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError(
-                f"Criterion {criterion_id} requires a name."
-            )
-
-        if (
-            isinstance(weight, bool)
-            or not isinstance(weight, int)
-            or weight <= 0
-        ):
-            raise ValueError(
-                f"Criterion {criterion_id} must have "
-                "a positive integer weight."
-            )
-
-        total += weight
-
-    if total != expected_total:
-        raise ValueError(
-            f"Criteria weights must total {expected_total}; "
-            f"received {total}."
-        )
-
-
-# ---------------------------------------------------------
+# =========================================================
 # 11. ASSESSMENT ENTRY VALIDATION
-# ---------------------------------------------------------
+# =========================================================
 
 def validate_criterion_assessment(
     assessment: dict[str, Any],
@@ -623,36 +437,24 @@ def validate_criterion_assessment(
     """
     Validate one criterion assessment.
 
-    Expected structure:
-
-    {
-        "criterion_id": "PQ01",
-        "applicability": "applicable",
-        "rating": 3,
-        "rationale": "...",
-        "evidence_ids": ["EV001"],
-        "evidence_strength": "E3"
-    }
-
-    For N/A:
-
-    {
-        "criterion_id": "PS05",
-        "applicability": "not_applicable",
-        "rating": None,
-        "rationale": "Reason why this criterion does not apply",
-        "evidence_ids": [],
-        "evidence_strength": "E0"
-    }
+    N/A requires a meaningful reason and no rating.
+    Applicable criteria require an integer rating from 1 to 4.
     """
 
     if not isinstance(assessment, dict):
-        raise ValueError("Assessment must be an object.")
+        raise ValueError(
+            "Assessment must be an object."
+        )
 
     criterion_id = assessment.get("criterion_id")
 
-    if not isinstance(criterion_id, str) or not criterion_id:
-        raise ValueError("criterion_id is required.")
+    if (
+        not isinstance(criterion_id, str)
+        or not criterion_id.strip()
+    ):
+        raise ValueError(
+            "criterion_id is required."
+        )
 
     applicability = assessment.get("applicability")
 
@@ -666,7 +468,10 @@ def validate_criterion_assessment(
 
     rationale = assessment.get("rationale")
 
-    if not isinstance(rationale, str) or not rationale.strip():
+    if (
+        not isinstance(rationale, str)
+        or not rationale.strip()
+    ):
         raise ValueError(
             f"{criterion_id}: an assessment rationale is required."
         )
@@ -674,7 +479,6 @@ def validate_criterion_assessment(
     rating = assessment.get("rating")
 
     if applicability == "not_applicable":
-
         if rating is not None:
             raise ValueError(
                 f"{criterion_id}: N/A criteria cannot have a rating."
@@ -686,7 +490,6 @@ def validate_criterion_assessment(
             )
 
     else:
-
         if (
             isinstance(rating, bool)
             or not isinstance(rating, int)
@@ -711,6 +514,11 @@ def validate_criterion_assessment(
             f"{criterion_id}: evidence IDs must be non-empty strings."
         )
 
+    if len(evidence_ids) != len(set(evidence_ids)):
+        raise ValueError(
+            f"{criterion_id}: duplicate evidence IDs are not allowed."
+        )
+
     evidence_strength = assessment.get("evidence_strength")
 
     if evidence_strength not in EVIDENCE_STRENGTH:
@@ -719,20 +527,20 @@ def validate_criterion_assessment(
         )
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 12. COMPLETE SECTION VALIDATION
-# ---------------------------------------------------------
+# =========================================================
 
 def validate_assessment_section(
     criteria: list[dict[str, Any]],
     assessments: list[dict[str, Any]],
 ) -> None:
-    """
-    Ensure every rubric criterion has exactly one assessment.
-    """
+    """Ensure every rubric criterion has exactly one assessment."""
 
     if not isinstance(assessments, list):
-        raise ValueError("Assessments must be a list.")
+        raise ValueError(
+            "Assessments must be a list."
+        )
 
     expected_ids = {
         criterion["id"]
@@ -746,7 +554,9 @@ def validate_assessment_section(
         received_ids.append(assessment["criterion_id"])
 
     if len(received_ids) != len(set(received_ids)):
-        raise ValueError("Duplicate criterion assessments found.")
+        raise ValueError(
+            "Duplicate criterion assessments found."
+        )
 
     received_set = set(received_ids)
 
@@ -764,9 +574,9 @@ def validate_assessment_section(
         )
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 13. WEIGHTED SCORE CALCULATION
-# ---------------------------------------------------------
+# =========================================================
 
 def calculate_weighted_score(
     criteria: list[dict[str, Any]],
@@ -783,17 +593,21 @@ def calculate_weighted_score(
 
     N/A:
         - Excluded from earned points.
-        - Excluded from the applicable maximum.
-        - Original weights are not changed or redistributed.
-
-    The returned percentage is:
-        earned points / applicable maximum * 100
-
-    Raw earned points and applicable maximum are also returned
-    so the evaluator can see the effect of N/A decisions.
+        - Excluded from applicable maximum.
+        - Original weights are not redistributed.
     """
 
-    validate_assessment_section(criteria, assessments)
+    validate_criteria_definition(
+        criteria,
+        expected_total=sum(
+            item["weight"] for item in criteria
+        ),
+    )
+
+    validate_assessment_section(
+        criteria,
+        assessments,
+    )
 
     assessment_map = {
         item["criterion_id"]: item
@@ -803,12 +617,11 @@ def calculate_weighted_score(
     earned_points = 0.0
     applicable_maximum = 0
     excluded_weight = 0
+    scored_criteria = 0
 
     for criterion in criteria:
-
         criterion_id = criterion["id"]
         weight = criterion["weight"]
-
         assessment = assessment_map[criterion_id]
 
         if assessment["applicability"] == "not_applicable":
@@ -818,34 +631,31 @@ def calculate_weighted_score(
         rating = assessment["rating"]
 
         applicable_maximum += weight
-
+        scored_criteria += 1
         earned_points += weight * (rating / 4)
 
-    if applicable_maximum == 0:
-        percentage = None
-    else:
-        percentage = round(
+    percentage = (
+        round(
             (earned_points / applicable_maximum) * 100,
             2,
         )
+        if applicable_maximum
+        else None
+    )
 
     return {
         "earned_points": round(earned_points, 2),
         "applicable_maximum": applicable_maximum,
         "excluded_weight": excluded_weight,
         "percentage": percentage,
-        "scored_criteria": len(criteria) - sum(
-            1
-            for item in assessments
-            if item["applicability"] == "not_applicable"
-        ),
+        "scored_criteria": scored_criteria,
         "total_criteria": len(criteria),
     }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 14. PROJECT QUALITY SCORE
-# ---------------------------------------------------------
+# =========================================================
 
 def calculate_project_quality_score(
     project_type: str,
@@ -862,13 +672,24 @@ def calculate_project_quality_score(
     """
 
     if not validate_project_type(project_type):
-        raise ValueError("Invalid project type.")
+        raise ValueError(
+            f"Invalid project type: {project_type}"
+        )
 
-    specific_criteria = (
-        deepcopy(project_specific_criteria)
-        if project_specific_criteria is not None
-        else get_project_specific_criteria(project_type)
-    )
+    if project_type == "other" and not project_specific_criteria:
+        raise ValueError(
+            "Custom project-specific criteria are required "
+            "for project type 'other'."
+        )
+
+    if project_specific_criteria is not None:
+        specific_criteria = deepcopy(
+            project_specific_criteria
+        )
+    else:
+        specific_criteria = get_project_specific_criteria(
+            project_type
+        )
 
     validate_criteria_definition(
         specific_criteria,
@@ -902,7 +723,10 @@ def calculate_project_quality_score(
     )
 
     percentage = (
-        round((earned / applicable_maximum) * 100, 2)
+        round(
+            (earned / applicable_maximum) * 100,
+            2,
+        )
         if applicable_maximum
         else None
     )
@@ -918,9 +742,9 @@ def calculate_project_quality_score(
     }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 15. COMPLETE RUBRIC VALIDATION
-# ---------------------------------------------------------
+# =========================================================
 
 def validate_rubric_definitions() -> None:
     """Validate all built-in rubric definitions."""
@@ -948,6 +772,11 @@ def validate_rubric_definitions() -> None:
             criteria,
             expected_total=30,
             required_prefix="PS",
+        )
+
+    if "other" not in VALID_PROJECT_TYPES:
+        raise ValueError(
+            "The 'other' project type must be supported."
         )
 
 

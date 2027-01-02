@@ -1,3 +1,4 @@
+
 import {
   useCallback,
   useEffect,
@@ -25,6 +26,7 @@ import {
   downloadFile,
   getStoredUser,
 } from "./api";
+
 import { Assessment, Team } from "./Workflow";
 
 import {
@@ -45,6 +47,10 @@ import {
   Github,
   ClipboardCheck,
   Users,
+  ChevronDown,
+  ClipboardList,
+  FolderGit2,
+  FileSearch,
 } from "lucide-react";
 
 /* =========================================================
@@ -190,9 +196,10 @@ function Heading({
 function formatDate(value?: string) {
   if (!value) return "—";
 
-  // A date without a time is read as local, so it does not shift a day.
   const date = new Date(
-    /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value
+    /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? `${value}T00:00:00`
+      : value
   );
 
   return Number.isNaN(date.getTime())
@@ -344,15 +351,12 @@ function Shell({
    AUTHENTICATION
 ========================================================= */
 
-
 function Auth({
   onLogin,
 }: {
   onLogin: (user: User) => void;
 }) {
-  const [mode, setMode] = useState<"login" | "register">(
-    "login"
-  );
+  const [mode, setMode] = useState<"login" | "register">("login");
 
   const [form, setForm] = useState({
     name: "",
@@ -384,7 +388,6 @@ function Auth({
     setError("");
 
     try {
-      // Login and registration have different request schemas.
       const endpoint =
         mode === "login" ? "/auth/login" : "/auth/register";
 
@@ -415,7 +418,6 @@ function Auth({
       setSession(data);
       onLogin(data.user);
       navigate("/", { replace: true });
-
     } catch (error: unknown) {
       setError(
         error instanceof Error
@@ -465,7 +467,6 @@ function Auth({
             <>
               <label>
                 Full name
-
                 <input
                   name="name"
                   value={form.name}
@@ -479,7 +480,6 @@ function Auth({
 
               <label>
                 Organisation
-
                 <input
                   name="organisation"
                   value={form.organisation}
@@ -494,7 +494,6 @@ function Auth({
 
           <label>
             Email address
-
             <input
               name="email"
               type="email"
@@ -507,7 +506,6 @@ function Auth({
 
           <label>
             Password
-
             <input
               name="password"
               type="password"
@@ -544,13 +542,8 @@ function Auth({
             ? "New to InternProof?"
             : "Already have an account?"}
 
-          <button
-            type="button"
-            onClick={switchMode}
-          >
-            {mode === "login"
-              ? "Create account"
-              : "Sign in"}
+          <button type="button" onClick={switchMode}>
+            {mode === "login" ? "Create account" : "Sign in"}
           </button>
         </p>
 
@@ -563,7 +556,6 @@ function Auth({
     </div>
   );
 }
-
 
 /* =========================================================
    DASHBOARD
@@ -592,26 +584,10 @@ function Dashboard() {
   }, [load]);
 
   const metrics = [
-    {
-      label: "Active cohorts",
-      value: stats?.cohorts ?? "—",
-      Icon: Layers,
-    },
-    {
-      label: "Submissions",
-      value: stats?.submissions ?? "—",
-      Icon: FileText,
-    },
-    {
-      label: "Analysed",
-      value: stats?.analysed ?? "—",
-      Icon: CheckCircle2,
-    },
-    {
-      label: "Reviewed",
-      value: stats?.reviewed ?? "—",
-      Icon: ClipboardCheck,
-    },
+    { label: "Active cohorts", value: stats?.cohorts ?? "—", Icon: Layers },
+    { label: "Submissions", value: stats?.submissions ?? "—", Icon: FileText },
+    { label: "Analysed", value: stats?.analysed ?? "—", Icon: CheckCircle2 },
+    { label: "Reviewed", value: stats?.reviewed ?? "—", Icon: ClipboardCheck },
   ];
 
   return (
@@ -654,13 +630,11 @@ function Dashboard() {
             YOUR EVALUATION WORKFLOW
           </span>
 
-          <h2>
-            Evidence first. Human judgement always.
-          </h2>
+          <h2>Evidence first. Human judgement always.</h2>
 
           <p>
-            Collect project submissions, inspect explainable
-            evidence, and let evaluators make the final decision.
+            Collect project submissions, inspect explainable evidence,
+            and let evaluators make the final decision.
           </p>
 
           <Link className="text-link" to="/cohorts">
@@ -678,9 +652,7 @@ function Dashboard() {
             "Generate report",
           ].map((item, index) => (
             <div className="workflow-row" key={item}>
-              <span>
-                {String(index + 1).padStart(2, "0")}
-              </span>
+              <span>{String(index + 1).padStart(2, "0")}</span>
               {item}
             </div>
           ))}
@@ -699,6 +671,7 @@ function Cohorts() {
   const [show, setShow] = useState(false);
 
   const [criteriaText, setCriteriaText] = useState("");
+
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -743,20 +716,25 @@ function Cohorts() {
         body: JSON.stringify({
           ...form,
           deadline: form.deadline || null,
-          criteria: criteriaText.split("\n").filter((l) => l.trim()).map((l) => {
-            const [name, weight, description] = l.split("|").map((x) => x.trim());
-            return { name, weight: Number(weight) || 1, description: description || "" };
-          }),
+          criteria: criteriaText
+            .split("\n")
+            .filter((line) => line.trim())
+            .map((line) => {
+              const [name, weight, description] = line
+                .split("|")
+                .map((item) => item.trim());
+
+              return {
+                name,
+                weight: Number(weight) || 1,
+                description: description || "",
+              };
+            }),
         }),
       });
 
       setShow(false);
-
-      setForm({
-        name: "",
-        description: "",
-        deadline: "",
-      });
+      setForm({ name: "", description: "", deadline: "" });
       setCriteriaText("");
 
       setSuccess("Cohort created successfully.");
@@ -804,13 +782,9 @@ function Cohorts() {
       <SuccessMessage>{success}</SuccessMessage>
 
       {show && (
-        <form
-          className="panel form-grid"
-          onSubmit={create}
-        >
+        <form className="panel form-grid" onSubmit={create}>
           <label>
             Cohort name
-
             <input
               required
               minLength={2}
@@ -822,13 +796,12 @@ function Cohorts() {
                   name: event.target.value,
                 }))
               }
-              placeholder="e.g. Full Stack AI – December 2026"
+              placeholder="e.g. Full Stack AI – January 2027"
             />
           </label>
 
           <label>
             Submission deadline
-
             <input
               type="date"
               value={form.deadline}
@@ -843,7 +816,6 @@ function Cohorts() {
 
           <label className="wide">
             Description
-
             <textarea
               maxLength={3000}
               value={form.description}
@@ -862,7 +834,9 @@ function Cohorts() {
             <textarea
               value={criteriaText}
               onChange={(event) => setCriteriaText(event.target.value)}
-              placeholder={"Code quality | 2 | Readable, consistent structure\nTesting | 1 | Meaningful automated tests"}
+              placeholder={
+                "Code quality | 2 | Readable, consistent structure\nTesting | 1 | Meaningful automated tests"
+              }
             />
             <span className="hint">
               One per line: name | weight | description. Weight defaults to 1.
@@ -870,11 +844,7 @@ function Cohorts() {
           </label>
 
           <div className="wide actions">
-            <button
-              type="submit"
-              className="primary"
-              disabled={busy}
-            >
+            <button type="submit" className="primary" disabled={busy}>
               {busy ? "Creating…" : "Create cohort"}
             </button>
 
@@ -892,10 +862,7 @@ function Cohorts() {
       <div className="panel">
         <div className="panel-title">
           <h3>All cohorts</h3>
-
-          <span className="count">
-            {items.length} total
-          </span>
+          <span className="count">{items.length} total</span>
         </div>
 
         {loading ? (
@@ -934,9 +901,7 @@ function Cohorts() {
                       <button
                         type="button"
                         className="copy"
-                        onClick={() =>
-                          void copyLink(cohort.public_token)
-                        }
+                        onClick={() => void copyLink(cohort.public_token)}
                       >
                         Copy link
                       </button>
@@ -963,6 +928,7 @@ function Submissions() {
   const [query, setQuery] = useState("");
 
   const needle = query.trim().toLowerCase();
+
   const visible = items.filter((item) =>
     [item.title, item.intern_name, item.email].some((field) =>
       (field || "").toLowerCase().includes(needle)
@@ -1008,7 +974,6 @@ function Submissions() {
       <div className="panel">
         <div className="panel-title">
           <h3>Received projects</h3>
-
           <span className="count">
             {plural(visible.length, "submission")}
           </span>
@@ -1097,9 +1062,7 @@ function SourceList({
   sources?: EvidenceSource[] | string[];
 }) {
   if (!sources?.length) {
-    return (
-      <small>No direct file reference recorded.</small>
-    );
+    return <small>No direct file reference recorded.</small>;
   }
 
   return (
@@ -1118,9 +1081,7 @@ function SourceList({
 
         const location = source.path
           ? `${source.path}${
-              source.line_start
-                ? `:${source.line_start}`
-                : ""
+              source.line_start ? `:${source.line_start}` : ""
             }${
               source.line_end &&
               source.line_end !== source.line_start
@@ -1136,9 +1097,7 @@ function SourceList({
           >
             <b>{location}</b>
 
-            {source.kind && (
-              <small> · {source.kind}</small>
-            )}
+            {source.kind && <small> · {source.kind}</small>}
 
             {source.excerpt && (
               <pre className="source-excerpt">
@@ -1153,7 +1112,7 @@ function SourceList({
 }
 
 /* =========================================================
-   EVIDENCE REVIEW
+   EVIDENCE REVIEW CARD
 ========================================================= */
 
 function EvidenceCard({
@@ -1180,10 +1139,11 @@ function EvidenceCard({
   useEffect(() => {
     setStatus(evidence.evaluator_status || "Pending");
     setNote(evidence.evaluator_note || "");
-  }, [
-    evidence.evaluator_status,
-    evidence.evaluator_note,
-  ]);
+  }, [evidence.evaluator_status, evidence.evaluator_note]);
+
+  const reviewed = REVIEW_STATUSES.includes(
+    evidence.evaluator_status as (typeof REVIEW_STATUSES)[number]
+  );
 
   async function save() {
     if (busy) return;
@@ -1224,73 +1184,94 @@ function EvidenceCard({
   }
 
   return (
-    <div className="evidence">
-      <div className="evidence-main">
-        <b>{evidence.criterion}</b>
+    <details className="evidence">
+      <summary className="evidence-summary">
+        <div className="finding-title">
+          <div>
+            <b>{evidence.criterion}</b>
+            <small>{evidence.criterion_id}</small>
+          </div>
 
-        <span className="pill">
-          System: {evidence.status}
-        </span>
+          <div className="finding-status">
+            <span className="pill">
+              System: {evidence.status}
+            </span>
 
-        <p>{evidence.explanation}</p>
-
-        <div className="evidence-sources">
-          <b>Evidence references</b>
-          <SourceList sources={evidence.sources} />
+            <span className={`pill ${reviewed ? "reviewed" : ""}`}>
+              {reviewed
+                ? evidence.evaluator_status
+                : "Awaiting review"}
+            </span>
+          </div>
         </div>
 
-        <small>
-          Method: {evidence.method || "Not specified"}
-        </small>
-      </div>
+        <span className="finding-toggle">
+          <ChevronDown size={15} />
+          View evidence and review
+        </span>
+      </summary>
 
-      <div className="review-actions">
-        <label>
-          Evaluator decision
+      <div className="evidence-content">
+        <section>
+          <h4>What was detected?</h4>
+          <p>{evidence.explanation}</p>
+        </section>
 
-          <select
-            value={status}
-            onChange={(event) =>
-              setStatus(event.target.value)
-            }
+        <section className="evidence-sources">
+          <h4>Supporting repository evidence</h4>
+          <SourceList sources={evidence.sources} />
+        </section>
+
+        <div className="evidence-method">
+          <small>
+            Detection method: {evidence.method || "Not specified"}
+          </small>
+        </div>
+
+        <div className="review-actions">
+          <h4>Evaluator verification</h4>
+
+          <label>
+            Evaluator decision
+            <select
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+            >
+              <option value="Pending">Pending</option>
+
+              {REVIEW_STATUSES.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Evaluation rationale
+            <textarea
+              value={note}
+              maxLength={3000}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Explain what you verified and why this decision is appropriate."
+            />
+          </label>
+
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void save()}
+            disabled={busy || status === "Pending"}
           >
-            <option value="Pending">Pending</option>
+            <Save size={15} />
+            {busy ? "Saving…" : "Save decision"}
+          </button>
 
-            {REVIEW_STATUSES.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label>
-          Evaluator note
-
-          <textarea
-            value={note}
-            maxLength={3000}
-            onChange={(event) =>
-              setNote(event.target.value)
-            }
-            placeholder="Record the reasoning behind this decision."
-          />
-        </label>
-
-        <button
-          type="button"
-          className="primary"
-          onClick={() => void save()}
-          disabled={busy || status === "Pending"}
-        >
-          <Save size={15} />
-          {busy ? "Saving…" : "Save decision"}
-        </button>
-
-        <ErrorMessage>{error}</ErrorMessage>
-        <SuccessMessage>{success}</SuccessMessage>
+          <ErrorMessage>{error}</ErrorMessage>
+          <SuccessMessage>{success}</SuccessMessage>
+        </div>
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -1307,13 +1288,8 @@ function QuestionCard({
   submissionId: string;
   onSaved: () => Promise<void>;
 }) {
-  const [text, setText] = useState(
-    question.question || ""
-  );
-
-  const [approved, setApproved] = useState(
-    Boolean(question.approved)
-  );
+  const [text, setText] = useState(question.question || "");
+  const [approved, setApproved] = useState(Boolean(question.approved));
 
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState("");
@@ -1368,20 +1344,15 @@ function QuestionCard({
         <textarea
           value={text}
           maxLength={2000}
-          onChange={(event) =>
-            setText(event.target.value)
-          }
+          onChange={(event) => setText(event.target.value)}
         />
 
-        {question.basis && (
-          <small>{question.basis}</small>
-        )}
+        {question.basis && <small>{question.basis}</small>}
 
         {Array.isArray(question.evidence_paths) &&
           question.evidence_paths.length > 0 && (
             <small>
-              Evidence paths:{" "}
-              {question.evidence_paths.join(", ")}
+              Evidence paths: {question.evidence_paths.join(", ")}
             </small>
           )}
       </div>
@@ -1391,11 +1362,8 @@ function QuestionCard({
           <input
             type="checkbox"
             checked={approved}
-            onChange={(event) =>
-              setApproved(event.target.checked)
-            }
+            onChange={(event) => setApproved(event.target.checked)}
           />
-
           Approved for evaluator use
         </label>
 
@@ -1416,6 +1384,101 @@ function QuestionCard({
 }
 
 /* =========================================================
+   ANALYSIS SUMMARY COMPONENTS
+========================================================= */
+
+function AnalysisMetric({
+  label,
+  value,
+}: {
+  label: string;
+  value: unknown;
+}) {
+  return (
+    <div className="analysis-metric">
+      <small>{label}</small>
+      <strong>{formatValue(value)}</strong>
+    </div>
+  );
+}
+
+function AnalysisOverview({
+  summary,
+}: {
+  summary: any;
+}) {
+  const metrics = [
+    ["Files inspected", summary?.files_inspected],
+    ["Python functions", summary?.python_functions],
+    ["Python classes", summary?.python_classes],
+    ["JavaScript declarations", summary?.javascript_declarations],
+    ["Syntax errors", summary?.python_syntax_errors],
+    ["Feature indicators", summary?.feature_indicators],
+    ["Claims identified", summary?.claims_identified],
+    ["Test paths", summary?.test_paths_detected],
+    ["Test functions", summary?.test_functions_detected],
+  ].filter(([, value]) => value !== undefined);
+
+  return (
+    <section className="panel analysis-overview">
+      <div className="panel-title">
+        <div>
+          <span className="eyebrow">01 · INSPECTION OVERVIEW</span>
+          <h3>Repository snapshot</h3>
+        </div>
+
+        <span className="pill">
+          {summary?.inspection_complete
+            ? "Inspection complete"
+            : "Inspection incomplete"}
+        </span>
+      </div>
+
+      <div className="analysis-metrics">
+        {metrics.map(([label, value]) => (
+          <AnalysisMetric
+            key={String(label)}
+            label={String(label)}
+            value={value}
+          />
+        ))}
+      </div>
+
+      <details className="analysis-technical-details">
+        <summary>Technical inspection details</summary>
+
+        <div className="technical-detail-list">
+          <div>
+            <small>Commit SHA</small>
+            <code>{summary?.commit_sha || "Unavailable"}</code>
+          </div>
+
+          <div>
+            <small>Languages detected</small>
+            <b>{formatValue(summary?.languages_detected)}</b>
+          </div>
+
+          <div>
+            <small>Documentation characters</small>
+            <b>{formatValue(summary?.documentation_characters)}</b>
+          </div>
+
+          <div>
+            <small>Responsibility declaration</small>
+            <b>{formatValue(summary?.responsibility_declaration_present)}</b>
+          </div>
+
+          <div>
+            <small>Evidence method</small>
+            <b>{summary?.evidence_method || "Not specified"}</b>
+          </div>
+        </div>
+      </details>
+    </section>
+  );
+}
+
+/* =========================================================
    SUBMISSION DETAIL
 ========================================================= */
 
@@ -1423,8 +1486,7 @@ function SubmissionDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [submission, setSubmission] =
-    useState<Submission | null>(null);
+  const [submission, setSubmission] = useState<Submission | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -1462,6 +1524,7 @@ function SubmissionDetail() {
 
   async function analyse() {
     if (busy || !id) return;
+
     if (
       submission?.analysis &&
       !window.confirm(
@@ -1494,7 +1557,6 @@ function SubmissionDetail() {
     if (!id || downloading) return;
 
     setDownloading(true);
-
     setError("");
     setSuccess("");
 
@@ -1535,9 +1597,8 @@ function SubmissionDetail() {
   }
 
   const analysis = submission.analysis;
-  const evidence: Evidence[] = Array.isArray(
-    analysis?.evidence
-  )
+
+  const evidence: Evidence[] = Array.isArray(analysis?.evidence)
     ? analysis.evidence
     : [];
 
@@ -1574,6 +1635,8 @@ function SubmissionDetail() {
       <ErrorMessage>{error}</ErrorMessage>
       <SuccessMessage>{success}</SuccessMessage>
 
+      {/* PROJECT INFORMATION */}
+
       <div className="panel project-meta">
         <div>
           <small>Repository</small>
@@ -1591,7 +1654,6 @@ function SubmissionDetail() {
 
         <div>
           <small>Technologies</small>
-
           <b>
             {(submission.technologies || []).join(", ") ||
               "Not specified"}
@@ -1599,54 +1661,72 @@ function SubmissionDetail() {
         </div>
 
         <div>
-          <small>Responsibilities</small>
-          <b>
-            {submission.responsibilities || "Not provided"}
-          </b>
+          <small>Submission date</small>
+          <b>{formatDate(submission.created_at)}</b>
         </div>
       </div>
 
-      {/* STUDENT-SUBMITTED DOCUMENTATION */}
+      {/* COLLAPSIBLE STUDENT DETAILS */}
 
-      <div className="panel">
-        <div className="panel-title">
+      <details className="panel submission-details">
+        <summary className="section-summary">
           <div>
-            <h3>Student-submitted documentation</h3>
+            <h3>Student submission details</h3>
             <p>
-              Documentation provided by the student in the original submission.
+              Review the intern's claims and original documentation.
             </p>
           </div>
-          <span className="count">
-            {submission.documentation_text?.trim() ? "Submitted" : "Not provided"}
-          </span>
-        </div>
 
-        {submission.documentation_text?.trim() ? (
-          <div className="doc-text">
-            {submission.documentation_text}
-          </div>
-        ) : (
-          <p className="muted">
-            No documentation text was provided by the student.
-          </p>
-        )}
+          <span className="count">View details</span>
+        </summary>
 
-        {submission.document_name && (
-          <p className="muted">
-            Previously attached document: {submission.document_name}
-          </p>
-        )}
-      </div>
-
-      {/* REPOSITORY ANALYSIS */}
-
-      <div className="panel">
-        <div className="panel-title">
+        <div className="submission-detail-content">
           <div>
-            <h3>Repository analysis</h3>
+            <h4>Project description</h4>
+            <p>{submission.description || "Not provided."}</p>
+          </div>
+
+          <div>
+            <h4>Claimed responsibilities</h4>
+            <p>{submission.responsibilities || "Not provided."}</p>
+          </div>
+
+          <div>
+            <h4>Student-submitted documentation</h4>
+
+            {submission.documentation_text?.trim() ? (
+              <div className="doc-text">
+                {submission.documentation_text}
+              </div>
+            ) : (
+              <p className="muted">
+                No documentation text was provided.
+              </p>
+            )}
+
+            {submission.document_name && (
+              <small>
+                Attached document: {submission.document_name}
+              </small>
+            )}
+          </div>
+        </div>
+      </details>
+
+      {/* ANALYSIS WORKSPACE */}
+
+      <section className="analysis-workspace">
+        <div className="analysis-header">
+          <div>
+            <span className="eyebrow">
+              REPOSITORY INTELLIGENCE
+            </span>
+
+            <h2>Repository analysis</h2>
+
             <p>
-              Static inspection only. Submitted repository
-              code is never executed.
+              Inspect repository observations, review supporting
+              evidence and record evaluator decisions.
             </p>
           </div>
 
@@ -1657,200 +1737,272 @@ function SubmissionDetail() {
             disabled={busy}
           >
             <RefreshCw size={15} />
-            {busy ? "Analysing…" : "Run analysis"}
+            {busy ? "Analysing…" : analysis ? "Re-run analysis" : "Run analysis"}
           </button>
         </div>
 
         {!analysis ? (
-          <Empty text="Run repository analysis to create explainable evidence findings and suggested questions." />
+          <div className="panel">
+            <div className="empty-analysis">
+              <FileSearch size={34} />
+              <h3>Analysis not yet available</h3>
+              <p>
+                Run repository analysis to generate structured
+                observations and traceable evidence findings.
+              </p>
+            </div>
+          </div>
         ) : (
           <>
-            {/* SUMMARY */}
+            {/* SECTION 1: OVERVIEW */}
 
-            <div className="analysis-summary">
-              {Object.entries(analysis.summary || {})
-                .filter(
-                  ([key]) =>
-                    ![
-                      "limitations",
-                      "inspection_warnings",
-                    ].includes(key)
-                )
-                .map(([key, value]) => (
-                  <div key={key}>
-                    <small>
-                      {key.replace(/_/g, " ")}
-                    </small>
+            <AnalysisOverview summary={analysis.summary || {}} />
 
-                    <b>{formatValue(value)}</b>
-                  </div>
-                ))}
-            </div>
+            {/* SECTION 2: LIMITATIONS */}
 
-            {analysis.summary?.limitations && (
-              <div className="notice">
-                <b>Analysis limitations</b>
-                <p>{analysis.summary.limitations}</p>
+            {(analysis.summary?.limitations ||
+              analysis.summary?.inspection_warnings?.length > 0) && (
+              <div className="notice analysis-notice">
+                <div className="notice-heading">
+                  <AlertCircle size={18} />
+                  <h3>Inspection limitations</h3>
+                </div>
+
+                {analysis.summary?.limitations && (
+                  <p>{analysis.summary.limitations}</p>
+                )}
+
+                {Array.isArray(
+                  analysis.summary?.inspection_warnings
+                ) &&
+                  analysis.summary.inspection_warnings.length > 0 && (
+                    <ul>
+                      {analysis.summary.inspection_warnings.map(
+                        (warning: string, index: number) => (
+                          <li key={`${warning}-${index}`}>
+                            {warning}
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  )}
               </div>
             )}
 
-            {Array.isArray(
-              analysis.summary?.inspection_warnings
-            ) &&
-              analysis.summary.inspection_warnings.length > 0 && (
-                <div className="notice">
-                  <b>Inspection warnings</b>
+            {/* SECTION 3: EVIDENCE FINDINGS */}
 
-                  <ul>
-                    {analysis.summary.inspection_warnings.map(
-                      (warning: string, index: number) => (
-                        <li key={`${warning}-${index}`}>
-                          {warning}
-                        </li>
-                      )
-                    )}
-                  </ul>
+            <div className="panel findings-panel">
+              <div className="panel-title">
+                <div>
+                  <span className="eyebrow">
+                    02 · REPOSITORY FINDINGS
+                  </span>
+
+                  <h3>Evidence assessment</h3>
+
+                  <p>
+                    Open each criterion to inspect its explanation,
+                    repository references and evaluator controls.
+                  </p>
+                </div>
+
+                <span className="count">
+                  {evidence.length} criteria
+                </span>
+              </div>
+
+              <div className="review-progress">
+                <div className="progress-heading">
+                  <b>Evaluator decisions recorded</b>
+                  <span>
+                    {reviewedCount} / {evidence.length}
+                  </span>
+                </div>
+
+                <progress
+                  value={reviewedCount}
+                  max={Math.max(evidence.length, 1)}
+                />
+
+                <small>
+                  System findings and evaluator decisions are separate.
+                  A detected indicator does not establish correctness,
+                  authorship or individual contribution.
+                </small>
+              </div>
+
+              {!evidence.length ? (
+                <Empty text="No evidence findings were returned." />
+              ) : (
+                <div className="evidence-list">
+                  {evidence.map((item) => (
+                    <EvidenceCard
+                      key={item.criterion_id}
+                      evidence={item}
+                      submissionId={id || ""}
+                      onSaved={load}
+                    />
+                  ))}
                 </div>
               )}
+            </div>
 
-            {/* AI INTERPRETATION */}
+            {/* SECTION 4: AI INTERPRETATION */}
 
             {analysis.ai_assessment && (
-              <div className="notice">
-                <b>
-                  AI interpretation:{" "}
-                  {analysis.ai_assessment.status}
-                </b>
+              <details className="panel ai-panel">
+                <summary className="section-summary">
+                  <div>
+                    <span className="eyebrow">
+                      03 · OPTIONAL AI REVIEW
+                    </span>
 
-                <p>
-                  {analysis.ai_assessment.message ||
-                    analysis.ai_assessment.result?.overview ||
-                    "AI interpretation is not available."}
-                </p>
+                    <h3>AI interpretation</h3>
 
-                {Array.isArray(
-                  analysis.ai_assessment.result?.strengths
-                ) &&
-                  analysis.ai_assessment.result.strengths.length > 0 && (
-                    <>
-                      <b>Potential strengths</b>
+                    <p>
+                      Supplementary interpretation, not an evaluator decision.
+                    </p>
+                  </div>
 
-                      <ul>
-                        {analysis.ai_assessment.result.strengths.map(
-                          (item: string, index: number) => (
-                            <li key={`${item}-${index}`}>
-                              {item}
-                            </li>
-                          )
-                        )}
-                      </ul>
-                    </>
-                  )}
+                  <span className="count">
+                    {analysis.ai_assessment.status}
+                  </span>
+                </summary>
 
-                {Array.isArray(
-                  analysis.ai_assessment.result?.gaps
-                ) &&
-                  analysis.ai_assessment.result.gaps.length > 0 && (
-                    <>
-                      <b>Potential gaps</b>
+                <div className="ai-content">
+                  <p>
+                    {analysis.ai_assessment.message ||
+                      analysis.ai_assessment.result?.overview ||
+                      "AI interpretation is not available."}
+                  </p>
 
-                      <ul>
-                        {analysis.ai_assessment.result.gaps.map(
-                          (item: string, index: number) => (
-                            <li key={`${item}-${index}`}>
-                              {item}
-                            </li>
-                          )
-                        )}
-                      </ul>
-                    </>
-                  )}
+                  {Array.isArray(
+                    analysis.ai_assessment.result?.strengths
+                  ) &&
+                    analysis.ai_assessment.result.strengths.length > 0 && (
+                      <>
+                        <h4>Potential strengths</h4>
+
+                        <ul>
+                          {analysis.ai_assessment.result.strengths.map(
+                            (item: string, index: number) => (
+                              <li key={`${item}-${index}`}>{item}</li>
+                            )
+                          )}
+                        </ul>
+                      </>
+                    )}
+
+                  {Array.isArray(
+                    analysis.ai_assessment.result?.gaps
+                  ) &&
+                    analysis.ai_assessment.result.gaps.length > 0 && (
+                      <>
+                        <h4>Potential gaps</h4>
+
+                        <ul>
+                          {analysis.ai_assessment.result.gaps.map(
+                            (item: string, index: number) => (
+                              <li key={`${item}-${index}`}>{item}</li>
+                            )
+                          )}
+                        </ul>
+                      </>
+                    )}
+                </div>
+              </details>
+            )}
+
+            {/* SECTION 5: TECHNICAL QUESTIONS */}
+
+            <div className="panel questions-panel">
+              <div className="panel-title">
+                <div>
+                  <span className="eyebrow">
+                    04 · STUDENT VERIFICATION
+                  </span>
+
+                  <h3>Technical questions</h3>
+
+                  <p>
+                    Review questions generated from repository observations.
+                    Approve relevant questions for evaluator use.
+                  </p>
+                </div>
+
+                <span className="count">
+                  {questions.length} questions
+                </span>
               </div>
-            )}
 
-            {/* EVIDENCE REVIEW */}
-
-            <div className="panel-title">
-              <h3>Evidence findings</h3>
-
-              <span className="count">
-                {reviewedCount}/{evidence.length} reviewed
-              </span>
+              {!questions.length ? (
+                <Empty text="No technical questions have been suggested." />
+              ) : (
+                questions.map((question: any) => (
+                  <QuestionCard
+                    key={question.id}
+                    question={question}
+                    submissionId={id || ""}
+                    onSaved={load}
+                  />
+                ))
+              )}
             </div>
 
-            {!evidence.length ? (
-              <Empty text="No evidence findings were returned by the analysis." />
-            ) : (
-              evidence.map((item) => (
-                <EvidenceCard
-                  key={item.criterion_id}
-                  evidence={item}
-                  submissionId={id || ""}
-                  onSaved={load}
-                />
-              ))
-            )}
+            {/* SECTION 6: HUMAN ASSESSMENT */}
 
-            {/* QUESTIONS */}
-
-            <div className="panel-title">
-              <h3>Suggested technical questions</h3>
-
-              <span className="count">
-                {questions.length} questions
-              </span>
-            </div>
-
-            {!questions.length ? (
-              <Empty text="No technical questions have been suggested yet." />
-            ) : (
-              questions.map((question: any) => (
-                <QuestionCard
-                  key={question.id}
-                  question={question}
-                  submissionId={id || ""}
-                  onSaved={load}
-                />
-              ))
-            )}
-
-            {/* REPORT */}
-
-            <div className="report-status">
+            <div className="panel assessment-panel">
               <span className="eyebrow">
-                EVALUATOR REVIEW PROGRESS
+                05 · HUMAN EVALUATION
               </span>
 
-              <b>
+              <h3>Evaluator assessment</h3>
+
+              <p>
+                Use repository evidence, student explanations and
+                independent verification when assigning competency ratings.
+              </p>
+
+              <Assessment key={id} data={submission} reload={load} />
+            </div>
+
+            {/* SECTION 7: REPORT */}
+
+            <div className="panel report-panel">
+              <span className="eyebrow">
+                06 · FINAL REPORT
+              </span>
+
+              <h3>Evaluation report</h3>
+
+              <p>
                 {allReviewed
-                  ? "All evidence criteria have evaluator decisions."
-                  : `${reviewedCount} of ${evidence.length} evidence criteria reviewed.`}
-              </b>
+                  ? "All evidence criteria have evaluator decisions recorded."
+                  : `${reviewedCount} of ${evidence.length} evidence criteria have evaluator decisions recorded.`}
+              </p>
 
               <small>
-                Completion of evidence review does not itself
-                certify authorship, runtime correctness or
-                individual contribution. Confirm the report's
-                status with the backend before treating it as final.
+                Recorded decisions do not independently certify
+                authorship, runtime correctness or individual competence.
               </small>
-            </div>
 
-            <Assessment key={id} data={submission} reload={load} />
-
-            <div className="actions">
-              <button
-                type="button"
-                className="primary"
-                onClick={() => void generateReport()}
-                disabled={downloading}
-              >
-                <Download size={15} />
-                {downloading ? "Preparing report…" : "Generate PDF report"}
-              </button>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void generateReport()}
+                  disabled={downloading}
+                >
+                  <Download size={15} />
+                  {downloading
+                    ? "Preparing report…"
+                    : "Generate PDF report"}
+                </button>
+              </div>
             </div>
           </>
         )}
-      </div>
+      </section>
     </>
   );
 }
@@ -1896,19 +2048,13 @@ function PublicSubmit() {
           `/public/cohorts/${encodeURIComponent(token)}`
         );
 
-        if (active) {
-          setCohort(data);
-        }
+        if (active) setCohort(data);
       } catch (error: any) {
         if (active) {
-          setError(
-            error.message || "Could not load this cohort."
-          );
+          setError(error.message || "Could not load this cohort.");
         }
       } finally {
-        if (active) {
-          setLoading(false);
-        }
+        if (active) setLoading(false);
       }
     }
 
@@ -1979,9 +2125,7 @@ function PublicSubmit() {
           <>
             <h1>{cohort.name}</h1>
 
-            <p className="muted">
-              {cohort.description}
-            </p>
+            <p className="muted">{cohort.description}</p>
 
             {cohort.deadline && (
               <p className="tiny">
@@ -1995,13 +2139,9 @@ function PublicSubmit() {
                 {message}
               </div>
             ) : (
-              <form
-                onSubmit={submit}
-                className="public-form"
-              >
+              <form onSubmit={submit} className="public-form">
                 <label>
                   Your name
-
                   <input
                     required
                     minLength={2}
@@ -2018,7 +2158,6 @@ function PublicSubmit() {
 
                 <label>
                   Email
-
                   <input
                     type="email"
                     required
@@ -2034,7 +2173,6 @@ function PublicSubmit() {
 
                 <label>
                   Project title
-
                   <input
                     required
                     minLength={3}
@@ -2051,7 +2189,6 @@ function PublicSubmit() {
 
                 <label>
                   Project description
-
                   <textarea
                     required
                     minLength={20}
@@ -2068,12 +2205,20 @@ function PublicSubmit() {
 
                 <label>
                   Your GitHub username
-                  <input value={form.github_username} maxLength={39} onChange={(e) => setForm((p) => ({ ...p, github_username: e.target.value }))} />
+                  <input
+                    value={form.github_username}
+                    maxLength={39}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        github_username: event.target.value,
+                      }))
+                    }
+                  />
                 </label>
 
                 <label>
                   Public GitHub repository URL
-
                   <input
                     type="url"
                     required
@@ -2090,7 +2235,6 @@ function PublicSubmit() {
 
                 <label>
                   Technologies (comma separated)
-
                   <input
                     value={form.technologies}
                     onChange={(event) =>
@@ -2105,7 +2249,6 @@ function PublicSubmit() {
 
                 <label>
                   My responsibilities / contribution
-
                   <textarea
                     required
                     minLength={10}
@@ -2122,7 +2265,6 @@ function PublicSubmit() {
 
                 <label>
                   Documentation text (optional)
-
                   <textarea
                     maxLength={100000}
                     value={form.documentation_text}
@@ -2196,28 +2338,20 @@ export default function App() {
 
     async function validateSession() {
       if (!localStorage.getItem("ip_token")) {
-        if (active) {
-          setChecking(false);
-        }
+        if (active) setChecking(false);
         return;
       }
 
       try {
         const currentUser = await api<User>("/auth/me");
 
-        if (active) {
-          setUser(currentUser);
-        }
+        if (active) setUser(currentUser);
       } catch {
         clearSession();
 
-        if (active) {
-          setUser(null);
-        }
+        if (active) setUser(null);
       } finally {
-        if (active) {
-          setChecking(false);
-        }
+        if (active) setChecking(false);
       }
     }
 
@@ -2239,7 +2373,6 @@ export default function App() {
     navigate("/login", { replace: true });
   }
 
-  // Public submission pages do not require evaluator login.
   if (location.pathname.startsWith("/submit/")) {
     return (
       <Routes>

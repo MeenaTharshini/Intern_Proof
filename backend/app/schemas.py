@@ -346,7 +346,11 @@ class CohortIn(StrictModel):
                     "must total exactly 30"
                 )
 
-                hybrid_fields = {
+        # ----------------------------------------------
+        # Hybrid configuration validation
+        # ----------------------------------------------
+
+        hybrid_fields = {
             "project_type",
             "assessment_tracks",
             "project_specific_criteria",

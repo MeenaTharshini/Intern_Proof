@@ -1,4 +1,3 @@
-
 """Deep, bounded, commit-pinned repository evidence analysis.
 
 InternProof analyses submitted repositories without executing submitted code.
@@ -303,6 +302,18 @@ async def inspect_repo(url, sha=None):
     """Retrieve bounded text files from one immutable Git commit."""
     owner, repo = parse_repo(url)
 
+    # A supplied revision must be an immutable Git commit identifier.
+    # Branch names and tags are mutable references and are not accepted.
+    if sha is not None:
+        if not isinstance(sha, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{40}", sha.strip()
+        ):
+            raise ValueError(
+                "A pinned commit SHA must contain exactly 40 hexadecimal characters"
+            )
+
+        sha = sha.strip().lower()
+
     base = (
         "https://api.github.com/repos/"
         f"{quote(owner, safe='')}/{quote(repo, safe='')}"
@@ -351,6 +362,13 @@ async def inspect_repo(url, sha=None):
             commit_sha,
         ):
             raise ValueError("GitHub returned an invalid commit SHA")
+
+        commit_sha = commit_sha.lower()
+
+        if sha is not None and commit_sha != sha:
+            raise ValueError(
+                "GitHub returned a commit different from the requested pinned SHA"
+            )
 
         response = await client.get(
             f"{base}/git/trees/{commit_sha}",
@@ -661,7 +679,204 @@ def _secret_matches(files):
 # LANGUAGE AND DECLARATION ANALYSIS
 # ============================================================
 
+
+def _ast_text(node):
+    """Convert an AST node into readable source text."""
+    if node is None:
+        return None
+
+    try:
+        return ast.unparse(node)
+    except (AttributeError, ValueError, TypeError):
+        return None
+
+
+def _get_function_parameters(node):
+    """Extract parameter names, kinds, annotations and defaults."""
+
+    args = node.args
+    parameters = []
+    details = []
+
+    positional = list(args.posonlyargs) + list(args.args)
+    defaults_start = len(positional) - len(args.defaults)
+
+    for index, arg in enumerate(positional):
+        kind = (
+            "positional_only"
+            if index < len(args.posonlyargs)
+            else "positional_or_keyword"
+        )
+
+        parameters.append(arg.arg)
+
+        details.append({
+            "name": arg.arg,
+            "kind": kind,
+            "annotation": _ast_text(arg.annotation),
+            "has_default": index >= defaults_start,
+        })
+
+    if args.vararg:
+        parameters.append(args.vararg.arg)
+        details.append({
+            "name": args.vararg.arg,
+            "kind": "var_positional",
+            "annotation": _ast_text(args.vararg.annotation),
+            "has_default": False,
+        })
+
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+        parameters.append(arg.arg)
+
+        details.append({
+            "name": arg.arg,
+            "kind": "keyword_only",
+            "annotation": _ast_text(arg.annotation),
+            "has_default": default is not None,
+        })
+
+    if args.kwarg:
+        parameters.append(args.kwarg.arg)
+
+        details.append({
+            "name": args.kwarg.arg,
+            "kind": "var_keyword",
+            "annotation": _ast_text(args.kwarg.annotation),
+            "has_default": False,
+        })
+
+    return parameters, details
+
+
+def _call_name(node):
+    """Return a readable name for a function or method call."""
+
+    if isinstance(node, ast.Name):
+        return node.id
+
+    if isinstance(node, ast.Attribute):
+        parent = _call_name(node.value)
+
+        if parent:
+            return f"{parent}.{node.attr}"
+
+        return node.attr
+
+    if isinstance(node, ast.Call):
+        return _call_name(node.func)
+
+    return None
+
+
+class _FunctionCallVisitor(ast.NodeVisitor):
+    """Collect direct calls and their source locations."""
+
+    def __init__(self):
+        self.calls = []
+        self.call_sites = []
+
+    def visit_Call(self, node):
+        name = _call_name(node.func)
+
+        if name:
+            if name not in self.calls:
+                self.calls.append(name)
+
+            self.call_sites.append({
+                "name": name,
+                "line": node.lineno,
+            })
+
+        self.generic_visit(node)
+
+    def visit_FunctionDef(self, node):
+        return
+
+    def visit_AsyncFunctionDef(self, node):
+        return
+
+    def visit_ClassDef(self, node):
+        return
+
+    def visit_Lambda(self, node):
+        return
+
+
+def _get_function_calls(node):
+    visitor = _FunctionCallVisitor()
+
+    for statement in node.body:
+        visitor.visit(statement)
+
+    return visitor.calls
+
+
+def _get_function_call_sites(node):
+    visitor = _FunctionCallVisitor()
+
+    for statement in node.body:
+        visitor.visit(statement)
+
+    return visitor.call_sites
+
+def _get_file_imports(tree):
+    """Extract imports found in a Python file."""
+
+    imports = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.append(alias.name)
+
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                imports.append(node.module)
+
+    return sorted(set(imports))
+
+def _get_import_bindings(tree):
+    """Extract Python imports, including aliases and imported symbols."""
+    bindings = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bindings.append({
+                    "kind": "module",
+                    "module": alias.name,
+                    "symbol": None,
+                    "alias": alias.asname or alias.name.split(".")[0],
+                    "relative_level": 0,
+                    "line": node.lineno,
+                })
+
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                bindings.append({
+                    "kind": "symbol",
+                    "module": node.module or "",
+                    "symbol": alias.name,
+                    "alias": alias.asname or alias.name,
+                    "relative_level": node.level,
+                    "line": node.lineno,
+                })
+
+    return bindings
+
+
 def _python_declarations(files):
+    """
+    Extract Python classes and functions with AST metadata.
+
+    Preserves the original return contract:
+        stats, declarations
+
+    Also preserves repository-wide import bindings so that imports
+    inside __init__.py and other files without functions can be resolved.
+    """
+
     stats = {
         "functions": 0,
         "classes": 0,
@@ -669,6 +884,7 @@ def _python_declarations(files):
     }
 
     declarations = []
+    imports_by_path = {}
 
     for file in files:
         path = file["path"]
@@ -678,23 +894,25 @@ def _python_declarations(files):
 
         try:
             tree = ast.parse(file["content"])
+
         except (SyntaxError, ValueError, TypeError):
             stats["syntax_errors"] += 1
             continue
 
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                stats["functions"] += 1
+        file_imports = _get_file_imports(tree)
+        file_import_bindings = _get_import_bindings(tree)
 
-                declarations.append({
-                    "path": path,
-                    "name": node.name,
-                    "kind": "function",
-                    "line_start": node.lineno,
-                    "line_end": getattr(node, "end_lineno", node.lineno),
-                })
+        # Preserve imports for every parsed Python file, including
+        # files such as __init__.py that contain no declarations.
+        imports_by_path[path] = file_import_bindings
 
-            elif isinstance(node, ast.ClassDef):
+        class DeclarationVisitor(ast.NodeVisitor):
+
+            def __init__(self):
+                self.parent_classes = []
+                self.parent_functions = []
+
+            def visit_ClassDef(self, node):
                 stats["classes"] += 1
 
                 declarations.append({
@@ -702,10 +920,83 @@ def _python_declarations(files):
                     "name": node.name,
                     "kind": "class",
                     "line_start": node.lineno,
-                    "line_end": getattr(node, "end_lineno", node.lineno),
+                    "line_end": getattr(
+                        node,
+                        "end_lineno",
+                        node.lineno,
+                    ),
+                    "parent_class": (
+                        self.parent_classes[-1]
+                        if self.parent_classes else None
+                    ),
+                    "parent_function": (
+                        self.parent_functions[-1]
+                        if self.parent_functions else None
+                    ),
                 })
 
-    return stats, declarations[:MAX_DECLARATIONS]
+                self.parent_classes.append(node.name)
+                self.generic_visit(node)
+                self.parent_classes.pop()
+
+            def _visit_function(self, node, is_async):
+                stats["functions"] += 1
+
+                parameters, parameter_details = (
+                    _get_function_parameters(node)
+                )
+
+                declarations.append({
+                    "path": path,
+                    "name": node.name,
+                    "kind": "function",
+                    "line_start": node.lineno,
+                    "line_end": getattr(
+                        node,
+                        "end_lineno",
+                        node.lineno,
+                    ),
+                    "parameters": parameters,
+                    "parameter_details": parameter_details,
+                    "return_annotation": _ast_text(node.returns),
+                    "docstring": ast.get_docstring(node),
+                    "is_async": is_async,
+                    "parent_class": (
+                        self.parent_classes[-1]
+                        if self.parent_classes else None
+                    ),
+                    "parent_function": (
+                        self.parent_functions[-1]
+                        if self.parent_functions else None
+                    ),
+                    "calls": _get_function_calls(node),
+                    "call_sites": _get_function_call_sites(node),
+                    "file_imports": file_imports,
+                    "import_bindings": file_import_bindings,
+                })
+
+                self.parent_functions.append(node.name)
+                self.generic_visit(node)
+                self.parent_functions.pop()
+
+            def visit_FunctionDef(self, node):
+                self._visit_function(node, False)
+
+            def visit_AsyncFunctionDef(self, node):
+                self._visit_function(node, True)
+
+        DeclarationVisitor().visit(tree)
+
+    # Respect the existing declaration limit.
+    bounded_declarations = declarations[:MAX_DECLARATIONS]
+
+    # Attach the repository-wide import index to each declaration.
+    # This allows the call graph to resolve imports from files that
+    # have no function declarations of their own.
+    for declaration in bounded_declarations:
+        declaration["repository_import_bindings"] = imports_by_path
+
+    return stats, bounded_declarations
 
 
 def _javascript_declarations(files):
@@ -886,7 +1177,6 @@ ARCHITECTURE_PATTERNS = {
 
 def _architecture_analysis(files):
     paths = [file["path"] for file in files]
-    lower_paths = [path.lower() for path in paths]
 
     areas = {}
 
@@ -1100,13 +1390,10 @@ def _feature_analysis(files):
         for file in files:
             path = file["path"]
 
-            # Documentation should not establish implementation.
             if path.lower().endswith((".md", ".txt")):
                 continue
 
-            lines = file["content"].splitlines()
-
-            for number, line in enumerate(lines, 1):
+            for number, line in enumerate(file["content"].splitlines(), 1):
                 if any(pattern.search(line) for pattern in patterns):
                     matches.append({
                         "path": path,
@@ -1242,7 +1529,6 @@ def _claim_analysis(documentation, responsibilities, features):
 
         related = feature_map.get(claim_type)
 
-        # Map student terminology to the closest detector.
         if related is None:
             aliases = {
                 "frontend_development": "api_integration",
@@ -1309,6 +1595,17 @@ def _evidence(
     }
 
 
+def _evidence_presence_status(found, inspection_complete):
+    """Avoid treating an incomplete inspection as proof of absence."""
+    if found:
+        return "Present"
+
+    if inspection_complete:
+        return "Not detected"
+
+    return "Insufficient evidence"
+
+
 def _config_paths(paths):
     names = {
         "package.json",
@@ -1368,15 +1665,8 @@ def _generate_questions(
         Q1: Implementation understanding
         Q2: Feature understanding / testing
         Q3: Individual contribution
-
-    Questions are targeted when repository evidence is available.
     """
-
     questions = []
-
-    # --------------------------------------------------------
-    # Q1: Implementation understanding
-    # --------------------------------------------------------
 
     if declarations:
         primary = declarations[0]
@@ -1406,10 +1696,6 @@ def _generate_questions(
             ),
             "No source declaration was available for a targeted question.",
         ))
-
-    # --------------------------------------------------------
-    # Q2: Feature understanding and testing
-    # --------------------------------------------------------
 
     candidates = [
         item for item in features
@@ -1463,10 +1749,6 @@ def _generate_questions(
             "No targeted feature or test declaration was available.",
         ))
 
-    # --------------------------------------------------------
-    # Q3: Individual contribution
-    # --------------------------------------------------------
-
     questions.append(_make_question(
         "Q3",
         "Individual contribution",
@@ -1482,9 +1764,613 @@ def _generate_questions(
 
     return questions
 
+
 # ============================================================
 # MAIN ANALYSIS
 # ============================================================
+
+
+
+def _build_call_graph(declarations):
+    """
+    Build an import-aware, conservative Python static call graph.
+
+    Cross-file edges require a statically identifiable import relationship.
+
+    Supports:
+    - Same-file function calls.
+    - Same-class method calls.
+    - Direct imported functions.
+    - Imported function aliases.
+    - Imported module aliases.
+    - Package re-exports through __init__.py.
+
+    Matching a globally unique function name is not sufficient.
+
+    This is static evidence, not proof of runtime execution.
+    """
+
+    functions = [
+        item for item in declarations
+        if (
+            isinstance(item, dict)
+            and item.get("kind") == "function"
+            and isinstance(item.get("path"), str)
+        )
+    ]
+
+    def make_id(item):
+        return (
+            f"{item.get('path', '')}:"
+            f"{item.get('line_start', 0)}:"
+            f"{item.get('parent_class') or ''}:"
+            f"{item.get('parent_function') or ''}:"
+            f"{item.get('name', '')}"
+        )
+
+    def unique(items):
+        result = []
+        seen = set()
+
+        for item in items:
+            marker = make_id(item)
+
+            if marker not in seen:
+                seen.add(marker)
+                result.append(item)
+
+        return result
+
+    def module_name(path):
+        normalized = path.replace("\\", "/")
+
+        if not normalized.endswith(".py"):
+            return None
+
+        parts = normalized[:-3].split("/")
+
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+
+        return ".".join(
+            part for part in parts if part
+        )
+
+    nodes = []
+    by_file_name = {}
+    by_class_method = {}
+    by_module = {}
+
+    # --------------------------------------------------------
+    # REPOSITORY-WIDE IMPORT INDEX
+    # --------------------------------------------------------
+
+    repository_imports = (
+        functions[0].get("repository_import_bindings", {})
+        if functions else {}
+    )
+
+    if not isinstance(repository_imports, dict):
+        repository_imports = {}
+
+    # Index all Python files, not just files containing functions.
+    # This is important for package __init__.py re-exports.
+    repository_paths = set(repository_imports.keys())
+
+    for item in functions:
+        repository_paths.add(item["path"])
+
+    # --------------------------------------------------------
+    # BUILD FUNCTION NODES AND LOOKUP INDEXES
+    # --------------------------------------------------------
+
+    for item in functions:
+        path = item["path"]
+        name = item.get("name")
+
+        nodes.append({
+            "id": make_id(item),
+            "path": path,
+            "name": name,
+            "kind": "function",
+            "line_start": item.get("line_start"),
+            "line_end": item.get("line_end"),
+            "parent_class": item.get("parent_class"),
+            "parent_function": item.get("parent_function"),
+        })
+
+        by_file_name.setdefault(
+            (path, name), []
+        ).append(item)
+
+        if item.get("parent_class"):
+            by_class_method.setdefault(
+                (path, item["parent_class"], name), []
+            ).append(item)
+
+    # Index every parsed Python module, including __init__.py.
+    for path in repository_paths:
+        name = module_name(path)
+
+        if name:
+            by_module.setdefault(name, []).append(path)
+
+    # --------------------------------------------------------
+    # MODULE RESOLUTION
+    # --------------------------------------------------------
+
+    def resolve_module(module):
+        """Resolve an import to inspected Python module paths."""
+
+        if not isinstance(module, str):
+            return []
+
+        module = module.strip(".")
+
+        if not module:
+            return []
+
+        exact = by_module.get(module, [])
+
+        if exact:
+            return sorted(set(exact))
+
+        suffix_matches = [
+            path
+            for known, paths in by_module.items()
+            if known.endswith("." + module)
+            for path in paths
+        ]
+
+        return sorted(set(suffix_matches))
+
+    def resolve_relative_module(importer_path, binding):
+        """Resolve relative imports using the importing file's package."""
+
+        normalized = importer_path.replace("\\", "/")
+        parts = normalized.split("/")[:-1]
+
+        level = binding.get("relative_level", 0)
+        module = binding.get("module") or ""
+
+        if not isinstance(level, int) or level <= 0:
+            return module
+
+        # level=1 means the current package.
+        # level=2 means one package above the current package.
+        remove_count = max(level - 1, 0)
+
+        if remove_count:
+            parts = parts[:-remove_count]
+
+        prefix = [
+            part for part in parts
+            if part
+        ]
+
+        suffix = [
+            part for part in module.split(".")
+            if part
+        ]
+
+        return ".".join(prefix + suffix)
+
+    # --------------------------------------------------------
+    # DIRECT IMPORT AND PACKAGE RE-EXPORT RESOLUTION
+    # --------------------------------------------------------
+
+    def imported_symbol_candidates(
+        importer_path,
+        binding,
+        symbol,
+        visited=None,
+    ):
+        """
+        Resolve directly imported functions and package re-exports.
+
+        Example:
+            app/routes.py:
+                from app import save_event
+
+            app/__init__.py:
+                from .services import save_event
+
+            app/services.py:
+                def save_event(): ...
+        """
+
+        if visited is None:
+            visited = set()
+
+        module = resolve_relative_module(
+            importer_path,
+            binding,
+        )
+
+        module_paths = resolve_module(module)
+        candidates = []
+
+        for path in module_paths:
+            marker = (path, symbol)
+
+            if marker in visited:
+                continue
+
+            visited.add(marker)
+
+            # First look for a directly declared top-level function.
+            direct = [
+                item for item in functions
+                if (
+                    item.get("path") == path
+                    and item.get("name") == symbol
+                    and not item.get("parent_class")
+                    and not item.get("parent_function")
+                )
+            ]
+
+            if direct:
+                candidates.extend(direct)
+                continue
+
+            # If no direct function exists, follow imports in this module.
+            # This is how __init__.py re-exports are resolved.
+            nested_bindings = repository_imports.get(path, [])
+
+            if not isinstance(nested_bindings, list):
+                continue
+
+            for nested in nested_bindings:
+                if not isinstance(nested, dict):
+                    continue
+
+                if nested.get("kind") != "symbol":
+                    continue
+
+                if nested.get("alias") != symbol:
+                    continue
+
+                nested_symbol = nested.get("symbol")
+
+                if not isinstance(nested_symbol, str):
+                    continue
+
+                found, _ = imported_symbol_candidates(
+                    path,
+                    nested,
+                    nested_symbol,
+                    visited,
+                )
+
+                candidates.extend(found)
+
+        return unique(candidates), module_paths
+
+    # --------------------------------------------------------
+    # IMPORTED MODULE AND ALIAS RESOLUTION
+    # --------------------------------------------------------
+
+    def imported_module_candidates(
+        binding,
+        call,
+    ):
+        """
+        Resolve calls through imported module names and aliases.
+
+        Supports:
+            import app.services as services
+            services.save_event()
+
+        Also supports:
+            import app.services
+            app.services.save_event()
+        """
+
+        module = binding.get("module") or ""
+        alias = binding.get("alias") or ""
+
+        if not module:
+            return [], []
+
+        if alias:
+            # Explicit alias:
+            # import app.services as services
+            if not call.startswith(alias + "."):
+                return [], []
+
+            suffix = call[len(alias) + 1:]
+
+        else:
+            # No explicit alias:
+            # import app.services
+            # Python binds the root name `app`.
+            root = module.split(".", 1)[0]
+
+            if not call.startswith(root + "."):
+                return [], []
+
+            suffix = call[len(root) + 1:]
+
+            module_suffix = module[len(root):].lstrip(".")
+
+            if module_suffix:
+                expected_prefix = module_suffix + "."
+
+                if not suffix.startswith(expected_prefix):
+                    return [], []
+
+                suffix = suffix[len(expected_prefix):]
+
+        parts = suffix.split(".")
+
+        if not parts or not parts[0]:
+            return [], []
+
+        target_name = parts[0]
+
+        module_paths = resolve_module(module)
+        candidates = []
+
+        for path in module_paths:
+            candidates.extend(
+                item for item in functions
+                if (
+                    item.get("path") == path
+                    and item.get("name") == target_name
+                    and not item.get("parent_class")
+                    and not item.get("parent_function")
+                )
+            )
+
+        return unique(candidates), module_paths
+
+    # --------------------------------------------------------
+    # CALL RESOLUTION
+    # --------------------------------------------------------
+
+    edges = []
+    unresolved_calls = []
+    ambiguous_calls = []
+    seen_edges = set()
+
+    for caller in functions:
+        caller_id = make_id(caller)
+        caller_path = caller["path"]
+        caller_class = caller.get("parent_class")
+
+        sites = caller.get("call_sites")
+
+        if not isinstance(sites, list):
+            sites = [
+                {"name": name, "line": None}
+                for name in (caller.get("calls") or [])
+                if isinstance(name, str)
+            ]
+
+        bindings = caller.get("import_bindings") or []
+
+        if not isinstance(bindings, list):
+            bindings = []
+
+        for site in sites:
+            if not isinstance(site, dict):
+                continue
+
+            call = site.get("name")
+            call_line = site.get("line")
+
+            if not isinstance(call, str) or not call.strip():
+                continue
+
+            call = call.strip()
+
+            candidates = []
+            candidate_paths = []
+            relationship = None
+            import_line = None
+
+            # --------------------------------------------
+            # Same-class method calls
+            # --------------------------------------------
+
+            if call.startswith(("self.", "cls.")):
+                method_name = call.split(".")[-1]
+
+                if caller_class:
+                    candidates = by_class_method.get(
+                        (
+                            caller_path,
+                            caller_class,
+                            method_name,
+                        ),
+                        [],
+                    )
+
+                relationship = "same_class_method"
+
+            # --------------------------------------------
+            # Local function calls
+            # --------------------------------------------
+
+            elif "." not in call:
+                local = by_file_name.get(
+                    (caller_path, call),
+                    [],
+                )
+
+                if local:
+                    candidates = local
+                    relationship = "same_file_function"
+
+                else:
+                    # Resolve:
+                    # from app.services import save_event
+                    # save_event()
+                    for binding in bindings:
+                        if (
+                            not isinstance(binding, dict)
+                            or binding.get("kind") != "symbol"
+                            or binding.get("alias") != call
+                        ):
+                            continue
+
+                        symbol = binding.get("symbol")
+
+                        if not isinstance(symbol, str):
+                            continue
+
+                        found, paths = imported_symbol_candidates(
+                            caller_path,
+                            binding,
+                            symbol,
+                        )
+
+                        candidate_paths.extend(paths)
+                        candidates.extend(found)
+
+                        if found:
+                            relationship = "imported_symbol"
+                            import_line = binding.get("line")
+
+            # --------------------------------------------
+            # Dotted calls
+            # --------------------------------------------
+
+            else:
+                # First check same-file class methods.
+                parts = call.split(".")
+
+                if len(parts) == 2:
+                    class_name, method_name = parts
+
+                    local_methods = [
+                        item for item in functions
+                        if (
+                            item.get("path") == caller_path
+                            and item.get("name") == method_name
+                            and item.get("parent_class") == class_name
+                        )
+                    ]
+
+                    if local_methods:
+                        candidates = local_methods
+                        relationship = "same_file_class_method"
+
+                # If the class-method lookup did not resolve,
+                # check explicit imported module aliases.
+                if not candidates:
+                    for binding in bindings:
+                        if (
+                            not isinstance(binding, dict)
+                            or binding.get("kind") != "module"
+                        ):
+                            continue
+
+                        found, paths = imported_module_candidates(
+                            binding,
+                            call,
+                        )
+
+                        if found:
+                            candidates.extend(found)
+                            candidate_paths.extend(paths)
+                            relationship = "imported_module"
+                            import_line = binding.get("line")
+
+            candidates = unique(candidates)
+
+            candidate_ids = [
+                make_id(item)
+                for item in candidates
+            ]
+
+            common = {
+                "caller_id": caller_id,
+                "caller_path": caller_path,
+                "caller_line_start": caller.get("line_start"),
+                "call": call,
+                "call_line": call_line,
+            }
+
+            # --------------------------------------------
+            # One resolved candidate
+            # --------------------------------------------
+
+            if len(candidate_ids) == 1:
+                callee = candidates[0]
+
+                edge_key = (
+                    caller_id,
+                    candidate_ids[0],
+                    call,
+                    call_line,
+                )
+
+                if edge_key not in seen_edges:
+                    seen_edges.add(edge_key)
+
+                    edges.append({
+                        **common,
+                        "callee_id": candidate_ids[0],
+                        "callee_path": callee.get("path"),
+                        "callee_line_start": callee.get("line_start"),
+                        "resolution": "unique_static_match",
+                        "relationship_type": relationship,
+                        "import_line": import_line,
+                    })
+
+            # --------------------------------------------
+            # Multiple candidates
+            # --------------------------------------------
+
+            elif len(candidate_ids) > 1:
+                ambiguous_calls.append({
+                    **common,
+                    "candidate_ids": candidate_ids,
+                    "candidate_paths": sorted({
+                        item.get("path")
+                        for item in candidates
+                        if item.get("path")
+                    }),
+                    "status": "ambiguous",
+                    "reason": (
+                        "Multiple declarations match the imported "
+                        "or local call."
+                    ),
+                })
+
+            # --------------------------------------------
+            # No candidate
+            # --------------------------------------------
+
+            else:
+                unresolved_calls.append({
+                    **common,
+                    "candidate_paths": sorted(set(candidate_paths)),
+                    "status": "unresolved",
+                    "reason": (
+                        "No statically identifiable local or imported "
+                        "function declaration matched this call."
+                    ),
+                })
+
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "unresolved_calls": unresolved_calls,
+        "ambiguous_calls": ambiguous_calls,
+        "summary": {
+            "function_nodes": len(nodes),
+            "resolved_edges": len(edges),
+            "unresolved_calls": len(unresolved_calls),
+            "ambiguous_calls": len(ambiguous_calls),
+            "resolution_method": (
+                "import_aware_conservative_static_matching"
+            ),
+            "code_executed": False,
+        },
+    }
+
 
 def analyse(snapshot, documentation="", responsibilities=""):
     """
@@ -1501,6 +2387,7 @@ def analyse(snapshot, documentation="", responsibilities=""):
         claims
         tests
         declarations
+        call_graph
 
     The legacy evidence list deliberately retains exactly six findings:
         ARCH-01, TEST-01, DOC-01, CODE-01, CFG-01, SEC-01.
@@ -1522,7 +2409,6 @@ def analyse(snapshot, documentation="", responsibilities=""):
     ]
 
     # Exclude .env files from ordinary analysis.
-    # Their contents are used only by the limited secret-pattern scan.
     env_files = [
         file for file in files
         if _is_env(file["path"])
@@ -1533,7 +2419,10 @@ def analyse(snapshot, documentation="", responsibilities=""):
         if not _is_env(file["path"])
     ]
 
-    paths = [file["path"] for file in files]
+    paths = [
+        file["path"]
+        for file in files
+    ]
 
     by_path = {
         file["path"]: file
@@ -1549,7 +2438,7 @@ def analyse(snapshot, documentation="", responsibilities=""):
     responsibilities = str(responsibilities or "")
 
     # --------------------------------------------------------
-    # Deterministic source analysis
+    # DETERMINISTIC SOURCE ANALYSIS
     # --------------------------------------------------------
 
     py_stats, py_declarations = _python_declarations(files)
@@ -1558,6 +2447,8 @@ def analyse(snapshot, documentation="", responsibilities=""):
     declarations = (
         py_declarations + js_declarations
     )[:MAX_DECLARATIONS]
+
+    call_graph = _build_call_graph(declarations)
 
     tests = _test_analysis(files)
     architecture = _architecture_analysis(files)
@@ -1573,7 +2464,31 @@ def analyse(snapshot, documentation="", responsibilities=""):
     configs = _config_paths(filled)
 
     # --------------------------------------------------------
-    # Evidence source construction
+    # INSPECTION COMPLETENESS
+    # --------------------------------------------------------
+
+    inspection = snapshot.get("inspection") or {}
+
+    if not isinstance(inspection, dict):
+        inspection = {}
+
+    warnings = inspection.get("warnings") or []
+
+    if not isinstance(warnings, list):
+        warnings = [
+            "Inspection warnings could not be interpreted."
+        ]
+
+    inspection_complete = (
+        bool(files)
+        and inspection.get("tree_complete") is True
+        and inspection.get("retrieval_complete") is True
+        and inspection.get("selection_complete") is True
+        and not warnings
+    )
+
+    # --------------------------------------------------------
+    # EVIDENCE SOURCE CONSTRUCTION
     # --------------------------------------------------------
 
     documentation_sources = [
@@ -1656,8 +2571,6 @@ def analyse(snapshot, documentation="", responsibilities=""):
         if path in by_path
     ]
 
-    # .env content is never included in normal evidence excerpts.
-    # Only redacted match locations are retained.
     secret_sources = _secret_matches(files + env_files)
 
     architecture_sources = [
@@ -1695,25 +2608,30 @@ def analyse(snapshot, documentation="", responsibilities=""):
             )
 
     # --------------------------------------------------------
-    # LEGACY EVIDENCE LIST
-    #
-    # Keep exactly six findings for v4.1 compatibility.
-    # Feature indicators remain in the separate "features" key.
+    # LEGACY EVIDENCE LIST - EXACTLY SIX FINDINGS
     # --------------------------------------------------------
 
     evidence = [
         _evidence(
             "ARCH-01",
             "Modular structure",
-            (
-                "Present"
-                if len(paths) >= 3
-                else "Not found"
+            _evidence_presence_status(
+                len(paths) >= 3,
+                inspection_complete,
             ),
             (
                 f"{len(paths)} inspectable files were retrieved. "
                 "Architecture indicators are available separately. "
                 "File count does not prove architecture quality."
+                if len(paths) >= 3
+                else (
+                    "Fewer than three inspectable files were found."
+                    if inspection_complete
+                    else (
+                        "Inspection was incomplete; the available files "
+                        "are insufficient to determine repository structure."
+                    )
+                )
             ),
             architecture_sources,
             "repository_structure_inspection",
@@ -1722,16 +2640,25 @@ def analyse(snapshot, documentation="", responsibilities=""):
         _evidence(
             "TEST-01",
             "Testing evidence",
-            (
-                "Present"
-                if tests["test_paths"]
-                else "Not found"
+            _evidence_presence_status(
+                bool(tests["test_paths"]),
+                inspection_complete,
             ),
             (
                 f"{len(tests['test_paths'])} test-related paths, "
                 f"{tests['test_function_count']} Python test functions "
                 f"and {tests['assertion_indicators']} assertion indicators "
                 "were detected. Tests were not executed."
+                if tests["test_paths"]
+                else (
+                    "No test-related paths were detected in the inspected "
+                    "repository."
+                    if inspection_complete
+                    else (
+                        "Inspection was incomplete. The absence of test "
+                        "files cannot be established."
+                    )
+                )
             ),
             test_sources,
             "static_test_inspection",
@@ -1740,14 +2667,23 @@ def analyse(snapshot, documentation="", responsibilities=""):
         _evidence(
             "DOC-01",
             "Documentation",
-            (
-                "Present"
-                if readmes or documentation.strip()
-                else "Not found"
+            _evidence_presence_status(
+                bool(readmes or documentation.strip()),
+                inspection_complete,
             ),
             (
                 "README/docs files or submitted documentation were found. "
                 "Accuracy and completeness remain unverified."
+                if readmes or documentation.strip()
+                else (
+                    "No recognised README/docs files or submitted "
+                    "documentation were detected."
+                    if inspection_complete
+                    else (
+                        "Inspection was incomplete. Documentation absence "
+                        "cannot be established."
+                    )
+                )
             ),
             documentation_sources,
             "documentation_presence_check",
@@ -1756,15 +2692,25 @@ def analyse(snapshot, documentation="", responsibilities=""):
         _evidence(
             "CODE-01",
             "Implementation units",
-            (
-                "Present"
-                if declarations
-                else "Not found"
+            _evidence_presence_status(
+                bool(declarations),
+                inspection_complete,
             ),
             (
                 f"{len(declarations)} Python and JavaScript/TypeScript "
                 "declarations were inspected. Runtime behaviour has "
                 "not been tested."
+                if declarations
+                else (
+                    "No supported Python or JavaScript/TypeScript "
+                    "declarations were detected."
+                    if inspection_complete
+                    else (
+                        "Inspection was incomplete. The available source "
+                        "is insufficient to determine whether implementation "
+                        "declarations exist."
+                    )
+                )
             ),
             implementation_sources,
             "static_declaration_analysis",
@@ -1773,10 +2719,9 @@ def analyse(snapshot, documentation="", responsibilities=""):
         _evidence(
             "CFG-01",
             "Dependency/configuration evidence",
-            (
-                "Present"
-                if configs
-                else "Not found"
+            _evidence_presence_status(
+                bool(configs),
+                inspection_complete,
             ),
             (
                 "Recognised dependency or project configuration files "
@@ -1785,6 +2730,11 @@ def analyse(snapshot, documentation="", responsibilities=""):
                 else (
                     "No recognised dependency/configuration files "
                     "were detected."
+                    if inspection_complete
+                    else (
+                        "Inspection was incomplete. Configuration-file "
+                        "absence cannot be established."
+                    )
                 )
             ),
             config_sources,
@@ -1797,7 +2747,11 @@ def analyse(snapshot, documentation="", responsibilities=""):
             "status": (
                 "Potential patterns detected"
                 if secret_sources
-                else "No obvious patterns detected — limited scan"
+                else (
+                    "No obvious patterns detected — limited scan"
+                    if inspection_complete
+                    else "Insufficient evidence — inspection incomplete"
+                )
             ),
             "explanation": (
                 "Potential secret-like content was found. Verify it "
@@ -1807,6 +2761,12 @@ def analyse(snapshot, documentation="", responsibilities=""):
                 else (
                     "The limited pattern scan found no obvious matches. "
                     "This does not establish that the repository is secure."
+                    if inspection_complete
+                    else (
+                        "The inspection was incomplete. The limited scan "
+                        "cannot establish whether secret-like patterns are "
+                        "absent from the full repository."
+                    )
                 )
             ),
             "sources": secret_sources,
@@ -1818,31 +2778,7 @@ def analyse(snapshot, documentation="", responsibilities=""):
     ]
 
     # --------------------------------------------------------
-    # Inspection completeness
-    # --------------------------------------------------------
-
-    inspection = snapshot.get("inspection") or {}
-
-    if not isinstance(inspection, dict):
-        inspection = {}
-
-    warnings = inspection.get("warnings") or []
-
-    if not isinstance(warnings, list):
-        warnings = [
-            "Inspection warnings could not be interpreted."
-        ]
-
-    inspection_complete = (
-        bool(files)
-        and inspection.get("tree_complete") is True
-        and inspection.get("retrieval_complete") is True
-        and inspection.get("selection_complete") is True
-        and not warnings
-    )
-
-    # --------------------------------------------------------
-    # Language identification
+    # LANGUAGE IDENTIFICATION
     # --------------------------------------------------------
 
     languages = sorted({
@@ -1855,7 +2791,7 @@ def analyse(snapshot, documentation="", responsibilities=""):
     })
 
     # --------------------------------------------------------
-    # Targeted evaluator questions
+    # EVALUATOR QUESTIONS
     # --------------------------------------------------------
 
     questions = _generate_questions(
@@ -1866,7 +2802,7 @@ def analyse(snapshot, documentation="", responsibilities=""):
     )
 
     # --------------------------------------------------------
-    # Final result
+    # FINAL RESULT
     # --------------------------------------------------------
 
     return {
@@ -1876,6 +2812,19 @@ def analyse(snapshot, documentation="", responsibilities=""):
             "python_classes": py_stats["classes"],
             "python_syntax_errors": py_stats["syntax_errors"],
             "javascript_declarations": len(js_declarations),
+
+            "function_call_graph_nodes": (
+                call_graph["summary"]["function_nodes"]
+            ),
+            "function_call_graph_edges": (
+                call_graph["summary"]["resolved_edges"]
+            ),
+            "unresolved_function_calls": (
+                call_graph["summary"]["unresolved_calls"]
+            ),
+            "ambiguous_function_calls": (
+                call_graph["summary"]["ambiguous_calls"]
+            ),
 
             "limitations": (
                 "Static indicators only. No submitted code was executed. "
@@ -1906,17 +2855,16 @@ def analyse(snapshot, documentation="", responsibilities=""):
             ),
         },
 
-        # Exactly six legacy findings.
         "evidence": evidence,
-
         "questions": questions,
-
-        # Additional analysis; does not alter the legacy evidence list.
         "architecture": architecture,
         "features": features,
         "claims": claims,
         "tests": tests,
         "declarations": declarations[:100],
+
+        # Newly integrated call graph.
+        "call_graph": call_graph,
     }
 
 # ============================================================
@@ -1998,6 +2946,7 @@ def _validate_ai_result(result, allowed_paths):
 
     return cleaned
 
+
 # ============================================================
 # AI INTERPRETATION
 # ============================================================
@@ -2044,7 +2993,6 @@ async def ai_assess(
     if not isinstance(raw_files, list):
         raw_files = []
 
-    # Accept only valid, inspectable, non-environment text files.
     files = [
         file
         for file in raw_files
@@ -2089,8 +3037,6 @@ async def ai_assess(
 
                     path = source.get("path")
 
-                    # Only permit paths belonging to inspected files,
-                    # or the explicitly named submitted documentation.
                     if (
                         path != "submitted_documentation"
                         and path not in allowed_paths

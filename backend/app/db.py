@@ -43,17 +43,9 @@ async def ensure_index(
     sparse=False,
     expire_after_seconds=None,
 ):
-    """
-    Create an index only if an equivalent index does not
-    already exist.
-
-    Existing index names are preserved. Incompatible indexes
-    raise an explicit error rather than being silently dropped
-    or modified.
-    """
+    """Create an index safely without silently changing existing indexes."""
 
     existing_indexes = await collection.index_information()
-
     requested_keys = list(keys)
 
     for existing_name, existing in existing_indexes.items():
@@ -66,25 +58,13 @@ async def ensure_index(
         existing_sparse = bool(existing.get("sparse", False))
         existing_ttl = existing.get("expireAfterSeconds")
 
-        if existing_unique != unique:
+        if (
+            existing_unique != unique
+            or existing_sparse != sparse
+            or existing_ttl != expire_after_seconds
+        ):
             raise RuntimeError(
-                f"Index conflict on {collection.name}: "
-                f"{existing_name} has unique={existing_unique}, "
-                f"but unique={unique} is required."
-            )
-
-        if existing_sparse != sparse:
-            raise RuntimeError(
-                f"Index conflict on {collection.name}: "
-                f"{existing_name} has sparse={existing_sparse}, "
-                f"but sparse={sparse} is required."
-            )
-
-        if existing_ttl != expire_after_seconds:
-            raise RuntimeError(
-                f"Index conflict on {collection.name}: "
-                f"{existing_name} has expireAfterSeconds={existing_ttl}, "
-                f"but {expire_after_seconds} is required."
+                f"Index conflict on {collection.name}: {existing_name}"
             )
 
         return existing_name
@@ -99,13 +79,9 @@ async def ensure_index(
         options["expireAfterSeconds"] = expire_after_seconds
 
     try:
-        return await collection.create_index(
-            keys,
-            **options,
-        )
+        return await collection.create_index(keys, **options)
 
     except OperationFailure as exc:
-        # A concurrent startup may have created the index.
         if exc.code == 85:
             refreshed = await collection.index_information()
 
@@ -118,14 +94,12 @@ async def ensure_index(
                         == expire_after_seconds
                     ):
                         return existing_name
-
         raise
 
     except DuplicateKeyError as exc:
         raise RuntimeError(
             f"Cannot create unique index '{name}' on "
-            f"{collection.name}: duplicate records already exist. "
-            "Resolve the duplicate records before enabling this constraint."
+            f"{collection.name}: duplicate records exist."
         ) from exc
 
 
@@ -134,11 +108,9 @@ async def ensure_index(
 # ============================================================
 
 async def ensure_indexes():
-    """Safely initialize all indexes required by InternProof."""
+    """Initialize all indexes required by InternProof."""
 
-    # --------------------------------------------------
     # USERS
-    # --------------------------------------------------
 
     await ensure_index(
         db.users,
@@ -157,9 +129,7 @@ async def ensure_indexes():
         name="users_org_role_active",
     )
 
-    # --------------------------------------------------
     # COHORTS
-    # --------------------------------------------------
 
     await ensure_index(
         db.cohorts,
@@ -178,9 +148,7 @@ async def ensure_indexes():
         name="cohorts_org_created",
     )
 
-    # --------------------------------------------------
     # SUBMISSIONS
-    # --------------------------------------------------
 
     await ensure_index(
         db.submissions,
@@ -220,15 +188,7 @@ async def ensure_indexes():
         unique=True,
     )
 
-    # --------------------------------------------------
-    # HYBRID ASSESSMENTS
-    # --------------------------------------------------
-
-    # One company assessment and one academic assessment
-    # per submission and organisation.
-    #
-    # Company and academic records remain independent.
-    # Duplicate records for the same track are prevented.
+    # ASSESSMENTS
 
     await ensure_index(
         db.assessments,
@@ -241,8 +201,6 @@ async def ensure_indexes():
         unique=True,
     )
 
-    # Efficiently retrieve all assessments belonging to
-    # a submission in a particular organisation.
     await ensure_index(
         db.assessments,
         [
@@ -252,7 +210,6 @@ async def ensure_indexes():
         name="assessments_org_submission",
     )
 
-    # Efficiently retrieve assessments by status.
     await ensure_index(
         db.assessments,
         [
@@ -262,9 +219,7 @@ async def ensure_indexes():
         name="assessments_org_status",
     )
 
-    # --------------------------------------------------
     # INVITATIONS
-    # --------------------------------------------------
 
     await ensure_index(
         db.invitations,
@@ -280,9 +235,7 @@ async def ensure_indexes():
         expire_after_seconds=0,
     )
 
-    # --------------------------------------------------
     # AUDIT EVENTS
-    # --------------------------------------------------
 
     await ensure_index(
         db.audit,
@@ -291,6 +244,63 @@ async def ensure_indexes():
             ("created_at", DESCENDING),
         ],
         name="audit_org_created",
+    )
+
+    # ========================================================
+    # EXECUTION JOBS
+    # ========================================================
+
+    await ensure_index(
+        db.execution_jobs,
+        [
+            ("org_id", ASCENDING),
+            ("submission_id", ASCENDING),
+            ("created_at", DESCENDING),
+        ],
+        name="execution_jobs_org_submission_created",
+    )
+
+    await ensure_index(
+        db.execution_jobs,
+        [("job_id", ASCENDING)],
+        name="execution_jobs_job_id_unique",
+        unique=True,
+    )
+
+    await ensure_index(
+        db.execution_jobs,
+        [
+            ("status", ASCENDING),
+            ("created_at", ASCENDING),
+        ],
+        name="execution_jobs_status_created",
+    )
+
+    # ========================================================
+    # EXECUTION RESULTS
+    # ========================================================
+
+    await ensure_index(
+        db.execution_results,
+        [
+            ("org_id", ASCENDING),
+            ("job_id", ASCENDING),
+        ],
+        name="execution_results_org_job_unique",
+        unique=True,
+    )
+
+    # ========================================================
+    # EXECUTION LOGS
+    # ========================================================
+
+    await ensure_index(
+        db.execution_logs,
+        [
+            ("job_id", ASCENDING),
+            ("created_at", ASCENDING),
+        ],
+        name="execution_logs_job_created",
     )
 
 

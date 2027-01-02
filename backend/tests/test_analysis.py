@@ -58,7 +58,9 @@ def test_static_analysis_reports_evidence():
             },
         ],
         "inspection": {
-            "tree_complete": True, "retrieval_complete": True, "selection_complete": True,
+            "tree_complete": True,
+            "retrieval_complete": True,
+            "selection_complete": True,
             "warnings": [],
         },
     }
