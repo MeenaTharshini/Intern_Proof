@@ -186,3 +186,140 @@ def create_event():
 
     assert len(graph["edges"]) == 1
     assert graph["edges"][0]["callee_path"] == "app/services.py"
+
+from app.analysis import (
+    _python_declarations,
+    _build_call_graph,
+)
+
+
+def analyse_files(files):
+    _, declarations = _python_declarations(files)
+    return _build_call_graph(declarations)
+
+
+def test_imported_class_instance_method_resolves():
+    files = [
+        {
+            "path": "app/services.py",
+            "content": """
+class EventService:
+    def save_event(self):
+        return True
+""",
+        },
+        {
+            "path": "app/routes.py",
+            "content": """
+from app.services import EventService
+
+def create_event():
+    service = EventService()
+    service.save_event()
+""",
+        },
+    ]
+
+    graph = analyse_files(files)
+
+    matches = [
+        edge for edge in graph["edges"]
+        if edge["relationship_type"]
+        == "imported_class_instance_method"
+    ]
+
+    assert len(matches) == 1
+    assert matches[0]["callee_path"] == "app/services.py"
+
+
+def test_imported_class_alias_instance_method_resolves():
+    files = [
+        {
+            "path": "app/services.py",
+            "content": """
+class EventService:
+    def save_event(self):
+        return True
+""",
+        },
+        {
+            "path": "app/routes.py",
+            "content": """
+from app.services import EventService as ES
+
+def create_event():
+    service = ES()
+    service.save_event()
+""",
+        },
+    ]
+
+    graph = analyse_files(files)
+
+    matches = [
+        edge for edge in graph["edges"]
+        if edge["relationship_type"]
+        == "imported_class_instance_method"
+    ]
+
+    assert len(matches) == 1
+
+
+def test_imported_module_class_instance_method_resolves():
+    files = [
+        {
+            "path": "app/services.py",
+            "content": """
+class EventService:
+    def save_event(self):
+        return True
+""",
+        },
+        {
+            "path": "app/routes.py",
+            "content": """
+import app.services as services
+
+def create_event():
+    service = services.EventService()
+    service.save_event()
+""",
+        },
+    ]
+
+    graph = analyse_files(files)
+
+    matches = [
+        edge for edge in graph["edges"]
+        if edge["relationship_type"]
+        == "imported_class_instance_method"
+    ]
+
+    assert len(matches) == 1
+
+
+def test_same_file_class_instance_method_resolves():
+    files = [
+        {
+            "path": "app/services.py",
+            "content": """
+class EventService:
+    def save_event(self):
+        return True
+
+def create_event():
+    service = EventService()
+    service.save_event()
+""",
+        },
+    ]
+
+    graph = analyse_files(files)
+
+    matches = [
+        edge for edge in graph["edges"]
+        if edge["relationship_type"]
+        == "same_file_class_instance_method"
+    ]
+
+    assert len(matches) == 1

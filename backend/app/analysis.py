@@ -769,12 +769,14 @@ def _call_name(node):
     return None
 
 
+
 class _FunctionCallVisitor(ast.NodeVisitor):
-    """Collect direct calls and their source locations."""
+    """Collect direct calls, receivers and instance assignments."""
 
     def __init__(self):
         self.calls = []
         self.call_sites = []
+        self.instance_bindings = []
 
     def visit_Call(self, node):
         name = _call_name(node.func)
@@ -783,11 +785,62 @@ class _FunctionCallVisitor(ast.NodeVisitor):
             if name not in self.calls:
                 self.calls.append(name)
 
+            receiver = None
+            method = None
+
+            if isinstance(node.func, ast.Attribute):
+                receiver = _call_name(node.func.value)
+                method = node.func.attr
+
             self.call_sites.append({
                 "name": name,
                 "line": node.lineno,
+                "receiver": receiver,
+                "method": method,
             })
 
+        self.generic_visit(node)
+
+    def _record_assignment(self, targets, value, line):
+        if not isinstance(value, ast.Call):
+            return
+
+        class_expression = _call_name(value.func)
+
+        if not class_expression:
+            return
+
+        for target in targets:
+            if isinstance(target, ast.Name):
+                self.instance_bindings.append({
+                    "name": target.id,
+                    "class_name": class_expression,
+                    "line": line,
+                })
+
+    def visit_Assign(self, node):
+        self._record_assignment(
+            node.targets,
+            node.value,
+            node.lineno,
+        )
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node):
+        if node.value is not None:
+            self._record_assignment(
+                [node.target],
+                node.value,
+                node.lineno,
+            )
+        self.generic_visit(node)
+
+    def visit_NamedExpr(self, node):
+        self._record_assignment(
+            [node.target],
+            node.value,
+            node.lineno,
+        )
         self.generic_visit(node)
 
     def visit_FunctionDef(self, node):
@@ -801,7 +854,6 @@ class _FunctionCallVisitor(ast.NodeVisitor):
 
     def visit_Lambda(self, node):
         return
-
 
 def _get_function_calls(node):
     visitor = _FunctionCallVisitor()
@@ -819,6 +871,14 @@ def _get_function_call_sites(node):
         visitor.visit(statement)
 
     return visitor.call_sites
+
+def _get_function_instance_bindings(node):
+    visitor = _FunctionCallVisitor()
+
+    for statement in node.body:
+        visitor.visit(statement)
+
+    return visitor.instance_bindings
 
 def _get_file_imports(tree):
     """Extract imports found in a Python file."""
@@ -870,11 +930,10 @@ def _python_declarations(files):
     """
     Extract Python classes and functions with AST metadata.
 
-    Preserves the original return contract:
-        stats, declarations
-
-    Also preserves repository-wide import bindings so that imports
-    inside __init__.py and other files without functions can be resolved.
+    Also records:
+    - Repository-wide imports.
+    - Function call receivers.
+    - Statically identifiable class-instance assignments.
     """
 
     stats = {
@@ -902,8 +961,6 @@ def _python_declarations(files):
         file_imports = _get_file_imports(tree)
         file_import_bindings = _get_import_bindings(tree)
 
-        # Preserve imports for every parsed Python file, including
-        # files such as __init__.py that contain no declarations.
         imports_by_path[path] = file_import_bindings
 
         class DeclarationVisitor(ast.NodeVisitor):
@@ -946,6 +1003,11 @@ def _python_declarations(files):
                     _get_function_parameters(node)
                 )
 
+                visitor = _FunctionCallVisitor()
+
+                for statement in node.body:
+                    visitor.visit(statement)
+
                 declarations.append({
                     "path": path,
                     "name": node.name,
@@ -969,8 +1031,9 @@ def _python_declarations(files):
                         self.parent_functions[-1]
                         if self.parent_functions else None
                     ),
-                    "calls": _get_function_calls(node),
-                    "call_sites": _get_function_call_sites(node),
+                    "calls": visitor.calls,
+                    "call_sites": visitor.call_sites,
+                    "instance_bindings": visitor.instance_bindings,
                     "file_imports": file_imports,
                     "import_bindings": file_import_bindings,
                 })
@@ -987,17 +1050,12 @@ def _python_declarations(files):
 
         DeclarationVisitor().visit(tree)
 
-    # Respect the existing declaration limit.
     bounded_declarations = declarations[:MAX_DECLARATIONS]
 
-    # Attach the repository-wide import index to each declaration.
-    # This allows the call graph to resolve imports from files that
-    # have no function declarations of their own.
     for declaration in bounded_declarations:
         declaration["repository_import_bindings"] = imports_by_path
 
     return stats, bounded_declarations
-
 
 def _javascript_declarations(files):
     pattern = re.compile(
@@ -1771,24 +1829,30 @@ def _generate_questions(
 
 
 
+
+
 def _build_call_graph(declarations):
     """
-    Build an import-aware, conservative Python static call graph.
-
-    Cross-file edges require a statically identifiable import relationship.
+    Build a conservative, import-aware Python static call graph.
 
     Supports:
-    - Same-file function calls.
-    - Same-class method calls.
-    - Direct imported functions.
-    - Imported function aliases.
+    - Same-file module-level function calls.
+    - Same-class self/cls method calls.
+    - Direct imported functions and aliases.
     - Imported module aliases.
-    - Package re-exports through __init__.py.
+    - Package re-exports.
+    - Local and imported class constructors.
+    - Same-file and imported class method calls.
+    - Straightforward class instance method calls.
 
-    Matching a globally unique function name is not sufficient.
+    Instance resolution uses the latest preceding statically
+    identifiable assignment where line numbers are available.
 
     This is static evidence, not proof of runtime execution.
     """
+
+    if not isinstance(declarations, list):
+        declarations = []
 
     functions = [
         item for item in declarations
@@ -1799,12 +1863,29 @@ def _build_call_graph(declarations):
         )
     ]
 
+    classes = [
+        item for item in declarations
+        if (
+            isinstance(item, dict)
+            and item.get("kind") == "class"
+            and isinstance(item.get("path"), str)
+        )
+    ]
+
     def make_id(item):
         return (
             f"{item.get('path', '')}:"
             f"{item.get('line_start', 0)}:"
             f"{item.get('parent_class') or ''}:"
             f"{item.get('parent_function') or ''}:"
+            f"{item.get('name', '')}"
+        )
+
+    def make_class_id(item):
+        return (
+            f"{item.get('path', '')}:"
+            f"{item.get('line_start', 0)}:"
+            f"class:"
             f"{item.get('name', '')}"
         )
 
@@ -1821,6 +1902,26 @@ def _build_call_graph(declarations):
 
         return result
 
+    def unique_classes(items):
+        result = []
+        seen = set()
+
+        for item in items:
+            marker = make_class_id(item)
+
+            if marker not in seen:
+                seen.add(marker)
+                result.append(item)
+
+        return result
+
+    def valid_line(value):
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value > 0
+        )
+
     def module_name(path):
         normalized = path.replace("\\", "/")
 
@@ -1836,33 +1937,32 @@ def _build_call_graph(declarations):
             part for part in parts if part
         )
 
+    repository_imports = {}
+
+    for item in declarations:
+        if not isinstance(item, dict):
+            continue
+
+        imports = item.get("repository_import_bindings")
+
+        if isinstance(imports, dict):
+            repository_imports.update(imports)
+            break
+
+    repository_paths = set(repository_imports)
+
+    for item in declarations:
+        if isinstance(item, dict):
+            path = item.get("path")
+
+            if isinstance(path, str):
+                repository_paths.add(path)
+
     nodes = []
     by_file_name = {}
     by_class_method = {}
     by_module = {}
-
-    # --------------------------------------------------------
-    # REPOSITORY-WIDE IMPORT INDEX
-    # --------------------------------------------------------
-
-    repository_imports = (
-        functions[0].get("repository_import_bindings", {})
-        if functions else {}
-    )
-
-    if not isinstance(repository_imports, dict):
-        repository_imports = {}
-
-    # Index all Python files, not just files containing functions.
-    # This is important for package __init__.py re-exports.
-    repository_paths = set(repository_imports.keys())
-
-    for item in functions:
-        repository_paths.add(item["path"])
-
-    # --------------------------------------------------------
-    # BUILD FUNCTION NODES AND LOOKUP INDEXES
-    # --------------------------------------------------------
+    classes_by_file_name = {}
 
     for item in functions:
         path = item["path"]
@@ -1885,23 +1985,23 @@ def _build_call_graph(declarations):
 
         if item.get("parent_class"):
             by_class_method.setdefault(
-                (path, item["parent_class"], name), []
+                (path, item["parent_class"], name),
+                [],
             ).append(item)
 
-    # Index every parsed Python module, including __init__.py.
+    for item in classes:
+        classes_by_file_name.setdefault(
+            (item["path"], item["name"]),
+            [],
+        ).append(item)
+
     for path in repository_paths:
         name = module_name(path)
 
         if name:
             by_module.setdefault(name, []).append(path)
 
-    # --------------------------------------------------------
-    # MODULE RESOLUTION
-    # --------------------------------------------------------
-
     def resolve_module(module):
-        """Resolve an import to inspected Python module paths."""
-
         if not isinstance(module, str):
             return []
 
@@ -1915,18 +2015,16 @@ def _build_call_graph(declarations):
         if exact:
             return sorted(set(exact))
 
-        suffix_matches = [
+        matches = [
             path
             for known, paths in by_module.items()
             if known.endswith("." + module)
             for path in paths
         ]
 
-        return sorted(set(suffix_matches))
+        return sorted(set(matches))
 
     def resolve_relative_module(importer_path, binding):
-        """Resolve relative imports using the importing file's package."""
-
         normalized = importer_path.replace("\\", "/")
         parts = normalized.split("/")[:-1]
 
@@ -1936,48 +2034,32 @@ def _build_call_graph(declarations):
         if not isinstance(level, int) or level <= 0:
             return module
 
-        # level=1 means the current package.
-        # level=2 means one package above the current package.
-        remove_count = max(level - 1, 0)
+        # Python relative import:
+        # level 1 = current package
+        # level 2 = parent package
+        remove_count = level - 1
 
         if remove_count:
-            parts = parts[:-remove_count]
+            if remove_count >= len(parts):
+                parts = []
+            else:
+                parts = parts[:-remove_count]
 
-        prefix = [
-            part for part in parts
-            if part
-        ]
-
+        prefix = [part for part in parts if part]
         suffix = [
-            part for part in module.split(".")
-            if part
+            part for part in module.split(".") if part
         ]
 
         return ".".join(prefix + suffix)
 
-    # --------------------------------------------------------
-    # DIRECT IMPORT AND PACKAGE RE-EXPORT RESOLUTION
-    # --------------------------------------------------------
-
-    def imported_symbol_candidates(
+    def imported_declaration_candidates(
         importer_path,
         binding,
         symbol,
+        expected_kind,
         visited=None,
     ):
-        """
-        Resolve directly imported functions and package re-exports.
-
-        Example:
-            app/routes.py:
-                from app import save_event
-
-            app/__init__.py:
-                from .services import save_event
-
-            app/services.py:
-                def save_event(): ...
-        """
+        """Resolve imported declarations and package re-exports."""
 
         if visited is None:
             visited = set()
@@ -1990,17 +2072,22 @@ def _build_call_graph(declarations):
         module_paths = resolve_module(module)
         candidates = []
 
+        source_items = (
+            functions
+            if expected_kind == "function"
+            else classes
+        )
+
         for path in module_paths:
-            marker = (path, symbol)
+            marker = (path, symbol, expected_kind)
 
             if marker in visited:
                 continue
 
             visited.add(marker)
 
-            # First look for a directly declared top-level function.
             direct = [
-                item for item in functions
+                item for item in source_items
                 if (
                     item.get("path") == path
                     and item.get("name") == symbol
@@ -2013,21 +2100,17 @@ def _build_call_graph(declarations):
                 candidates.extend(direct)
                 continue
 
-            # If no direct function exists, follow imports in this module.
-            # This is how __init__.py re-exports are resolved.
             nested_bindings = repository_imports.get(path, [])
 
             if not isinstance(nested_bindings, list):
                 continue
 
             for nested in nested_bindings:
-                if not isinstance(nested, dict):
-                    continue
-
-                if nested.get("kind") != "symbol":
-                    continue
-
-                if nested.get("alias") != symbol:
+                if (
+                    not isinstance(nested, dict)
+                    or nested.get("kind") != "symbol"
+                    or nested.get("alias") != symbol
+                ):
                     continue
 
                 nested_symbol = nested.get("symbol")
@@ -2035,37 +2118,26 @@ def _build_call_graph(declarations):
                 if not isinstance(nested_symbol, str):
                     continue
 
-                found, _ = imported_symbol_candidates(
+                found, _ = imported_declaration_candidates(
                     path,
                     nested,
                     nested_symbol,
+                    expected_kind,
                     visited,
                 )
 
                 candidates.extend(found)
 
+        if expected_kind == "class":
+            return unique_classes(candidates), module_paths
+
         return unique(candidates), module_paths
 
-    # --------------------------------------------------------
-    # IMPORTED MODULE AND ALIAS RESOLUTION
-    # --------------------------------------------------------
-
-    def imported_module_candidates(
+    def imported_module_declarations(
         binding,
-        call,
+        expression,
+        expected_kind,
     ):
-        """
-        Resolve calls through imported module names and aliases.
-
-        Supports:
-            import app.services as services
-            services.save_event()
-
-        Also supports:
-            import app.services
-            app.services.save_event()
-        """
-
         module = binding.get("module") or ""
         alias = binding.get("alias") or ""
 
@@ -2073,65 +2145,246 @@ def _build_call_graph(declarations):
             return [], []
 
         if alias:
-            # Explicit alias:
-            # import app.services as services
-            if not call.startswith(alias + "."):
+            if not expression.startswith(alias + "."):
                 return [], []
 
-            suffix = call[len(alias) + 1:]
+            suffix = expression[len(alias) + 1:]
 
         else:
-            # No explicit alias:
-            # import app.services
-            # Python binds the root name `app`.
             root = module.split(".", 1)[0]
 
-            if not call.startswith(root + "."):
+            if not expression.startswith(root + "."):
                 return [], []
 
-            suffix = call[len(root) + 1:]
-
+            suffix = expression[len(root) + 1:]
             module_suffix = module[len(root):].lstrip(".")
 
             if module_suffix:
-                expected_prefix = module_suffix + "."
+                prefix = module_suffix + "."
 
-                if not suffix.startswith(expected_prefix):
+                if not suffix.startswith(prefix):
                     return [], []
 
-                suffix = suffix[len(expected_prefix):]
+                suffix = suffix[len(prefix):]
 
-        parts = suffix.split(".")
+        symbol = suffix.split(".", 1)[0]
 
-        if not parts or not parts[0]:
+        if not symbol:
             return [], []
 
-        target_name = parts[0]
+        paths = resolve_module(module)
 
-        module_paths = resolve_module(module)
+        source_items = (
+            functions
+            if expected_kind == "function"
+            else classes
+        )
+
+        candidates = [
+            item for item in source_items
+            if (
+                item.get("path") in paths
+                and item.get("name") == symbol
+                and not item.get("parent_class")
+                and not item.get("parent_function")
+            )
+        ]
+
+        if expected_kind == "class":
+            return unique_classes(candidates), paths
+
+        return unique(candidates), paths
+
+    def resolve_class_expression(caller, expression):
+        """Resolve a local or imported class expression."""
+
+        path = caller["path"]
+        bindings = caller.get("import_bindings") or []
+
+        if not isinstance(bindings, list):
+            bindings = []
+
         candidates = []
+        candidate_paths = []
+        import_line = None
+        relationship = None
 
-        for path in module_paths:
-            candidates.extend(
-                item for item in functions
-                if (
-                    item.get("path") == path
-                    and item.get("name") == target_name
-                    and not item.get("parent_class")
-                    and not item.get("parent_function")
-                )
+        if "." not in expression:
+            local = classes_by_file_name.get(
+                (path, expression),
+                [],
             )
 
-        return unique(candidates), module_paths
+            if local:
+                candidates.extend(local)
+                relationship = "same_file_class"
 
-    # --------------------------------------------------------
-    # CALL RESOLUTION
-    # --------------------------------------------------------
+            for binding in bindings:
+                if (
+                    not isinstance(binding, dict)
+                    or binding.get("kind") != "symbol"
+                    or binding.get("alias") != expression
+                ):
+                    continue
+
+                symbol = binding.get("symbol")
+
+                if not isinstance(symbol, str):
+                    continue
+
+                found, paths = imported_declaration_candidates(
+                    path,
+                    binding,
+                    symbol,
+                    "class",
+                )
+
+                candidates.extend(found)
+                candidate_paths.extend(paths)
+
+                if found:
+                    relationship = "imported_class"
+                    import_line = binding.get("line")
+
+        else:
+            for binding in bindings:
+                if (
+                    not isinstance(binding, dict)
+                    or binding.get("kind") != "module"
+                ):
+                    continue
+
+                found, paths = imported_module_declarations(
+                    binding,
+                    expression,
+                    "class",
+                )
+
+                if found:
+                    candidates.extend(found)
+                    candidate_paths.extend(paths)
+                    relationship = "imported_module_class"
+                    import_line = binding.get("line")
+
+        return (
+            unique_classes(candidates),
+            sorted(set(candidate_paths)),
+            relationship,
+            import_line,
+        )
+
+    def resolve_function_scope(caller, call):
+        """Resolve a bare call within its lexical scope."""
+
+        caller_parent_class = caller.get("parent_class")
+        caller_parent_function = caller.get("parent_function")
+
+        candidates = by_file_name.get(
+            (caller["path"], call),
+            [],
+        )
+
+        if caller_parent_class:
+            return [
+                item for item in candidates
+                if (
+                    item.get("parent_class") == caller_parent_class
+                    and item.get("parent_function") == caller_parent_function
+                )
+            ]
+
+        if caller_parent_function:
+            return [
+                item for item in candidates
+                if (
+                    item.get("parent_function") == caller_parent_function
+                    and not item.get("parent_class")
+                )
+            ]
+
+        return [
+            item for item in candidates
+            if (
+                not item.get("parent_class")
+                and not item.get("parent_function")
+            )
+        ]
+
+    def latest_instance_bindings(
+        instance_bindings,
+        receiver,
+        call_line,
+    ):
+        """
+        Support both the current and legacy instance-binding keys.
+
+        Current visitor format:
+            {"name": ..., "class_name": ..., "line": ...}
+
+        Legacy format:
+            {"variable": ..., "class_expression": ..., "line": ...}
+        """
+
+        matching = []
+
+        for item in instance_bindings:
+            if not isinstance(item, dict):
+                continue
+
+            variable = item.get(
+                "name",
+                item.get("variable"),
+            )
+
+            expression = item.get(
+                "class_name",
+                item.get("class_expression"),
+            )
+
+            if (
+                variable == receiver
+                and isinstance(expression, str)
+                and expression.strip()
+            ):
+                matching.append(item)
+
+        if not matching:
+            return []
+
+        if valid_line(call_line):
+            preceding = [
+                item for item in matching
+                if (
+                    valid_line(item.get("line"))
+                    and item["line"] <= call_line
+                )
+            ]
+
+            if preceding:
+                latest_line = max(
+                    item["line"]
+                    for item in preceding
+                )
+
+                return [
+                    item for item in preceding
+                    if item["line"] == latest_line
+                ]
+
+            return [
+                item for item in matching
+                if not valid_line(item.get("line"))
+            ]
+
+        return matching
 
     edges = []
+    class_edges = []
     unresolved_calls = []
     ambiguous_calls = []
+
     seen_edges = set()
+    seen_class_edges = set()
 
     for caller in functions:
         caller_id = make_id(caller)
@@ -2152,6 +2405,11 @@ def _build_call_graph(declarations):
         if not isinstance(bindings, list):
             bindings = []
 
+        instance_bindings = caller.get("instance_bindings") or []
+
+        if not isinstance(instance_bindings, list):
+            instance_bindings = []
+
         for site in sites:
             if not isinstance(site, dict):
                 continue
@@ -2169,43 +2427,95 @@ def _build_call_graph(declarations):
             relationship = None
             import_line = None
 
-            # --------------------------------------------
-            # Same-class method calls
-            # --------------------------------------------
+            common = {
+                "caller_id": caller_id,
+                "caller_path": caller_path,
+                "caller_line_start": caller.get("line_start"),
+                "call": call,
+                "call_line": call_line,
+            }
 
+            # 1. Class constructor calls.
+            if len(call.split(".")) <= 2:
+                (
+                    class_candidates,
+                    class_paths,
+                    class_relationship,
+                    class_import_line,
+                ) = resolve_class_expression(caller, call)
+
+                if class_candidates:
+                    class_ids = [
+                        make_class_id(item)
+                        for item in class_candidates
+                    ]
+
+                    if len(class_ids) == 1:
+                        class_item = class_candidates[0]
+
+                        edge_key = (
+                            caller_id,
+                            class_ids[0],
+                            call,
+                            call_line,
+                        )
+
+                        if edge_key not in seen_class_edges:
+                            seen_class_edges.add(edge_key)
+
+                            class_edges.append({
+                                **common,
+                                "callee_class_id": class_ids[0],
+                                "callee_class_name": class_item.get("name"),
+                                "callee_path": class_item.get("path"),
+                                "callee_line_start": class_item.get("line_start"),
+                                "resolution": "unique_static_match",
+                                "relationship_type": (
+                                    class_relationship or "class_constructor"
+                                ),
+                                "import_line": class_import_line,
+                            })
+
+                        continue
+
+                    ambiguous_calls.append({
+                        **common,
+                        "candidate_ids": class_ids,
+                        "candidate_paths": sorted({
+                            item.get("path")
+                            for item in class_candidates
+                            if item.get("path")
+                        }),
+                        "status": "ambiguous",
+                        "reason": (
+                            "Multiple class declarations match "
+                            "this constructor expression."
+                        ),
+                    })
+
+                    continue
+
+            # 2. self.method() and cls.method().
             if call.startswith(("self.", "cls.")):
-                method_name = call.split(".")[-1]
+                method = call.split(".")[-1]
 
                 if caller_class:
                     candidates = by_class_method.get(
-                        (
-                            caller_path,
-                            caller_class,
-                            method_name,
-                        ),
+                        (caller_path, caller_class, method),
                         [],
                     )
 
                 relationship = "same_class_method"
 
-            # --------------------------------------------
-            # Local function calls
-            # --------------------------------------------
-
+            # 3. Bare function calls.
             elif "." not in call:
-                local = by_file_name.get(
-                    (caller_path, call),
-                    [],
-                )
+                local = resolve_function_scope(caller, call)
 
                 if local:
                     candidates = local
                     relationship = "same_file_function"
 
                 else:
-                    # Resolve:
-                    # from app.services import save_event
-                    # save_event()
                     for binding in bindings:
                         if (
                             not isinstance(binding, dict)
@@ -2219,45 +2529,135 @@ def _build_call_graph(declarations):
                         if not isinstance(symbol, str):
                             continue
 
-                        found, paths = imported_symbol_candidates(
+                        found, paths = imported_declaration_candidates(
                             caller_path,
                             binding,
                             symbol,
+                            "function",
                         )
 
-                        candidate_paths.extend(paths)
                         candidates.extend(found)
+                        candidate_paths.extend(paths)
 
                         if found:
                             relationship = "imported_symbol"
                             import_line = binding.get("line")
 
-            # --------------------------------------------
-            # Dotted calls
-            # --------------------------------------------
-
+            # 4. Dotted calls.
             else:
-                # First check same-file class methods.
                 parts = call.split(".")
 
+                # Same-file Class.method().
                 if len(parts) == 2:
                     class_name, method_name = parts
 
-                    local_methods = [
-                        item for item in functions
-                        if (
-                            item.get("path") == caller_path
-                            and item.get("name") == method_name
-                            and item.get("parent_class") == class_name
-                        )
-                    ]
+                    local_methods = by_class_method.get(
+                        (caller_path, class_name, method_name),
+                        [],
+                    )
 
                     if local_methods:
-                        candidates = local_methods
+                        candidates.extend(local_methods)
                         relationship = "same_file_class_method"
 
-                # If the class-method lookup did not resolve,
-                # check explicit imported module aliases.
+                # Imported or local Class.method().
+                if not candidates and len(parts) >= 2:
+                    class_expression = ".".join(parts[:-1])
+                    method_name = parts[-1]
+
+                    (
+                        target_classes,
+                        paths,
+                        class_relation,
+                        line,
+                    ) = resolve_class_expression(
+                        caller,
+                        class_expression,
+                    )
+
+                    candidate_paths.extend(paths)
+
+                    for target_class in target_classes:
+                        methods = by_class_method.get(
+                            (
+                                target_class["path"],
+                                target_class["name"],
+                                method_name,
+                            ),
+                            [],
+                        )
+
+                        candidates.extend(methods)
+
+                    if target_classes:
+                        relationship = (
+                            "imported_class_method"
+                            if class_relation in {
+                                "imported_class",
+                                "imported_module_class",
+                            }
+                            else "same_file_class_method"
+                        )
+
+                        import_line = line
+
+                # Instance method: service.save_event().
+                if not candidates and len(parts) >= 2:
+                    receiver = parts[0]
+                    method_name = parts[-1]
+
+                    relevant_instances = latest_instance_bindings(
+                        instance_bindings,
+                        receiver,
+                        call_line,
+                    )
+
+                    for instance in relevant_instances:
+                        expression = instance.get(
+                            "class_name",
+                            instance.get("class_expression"),
+                        )
+
+                        if not isinstance(expression, str):
+                            continue
+
+                        (
+                            target_classes,
+                            paths,
+                            class_relation,
+                            line,
+                        ) = resolve_class_expression(
+                            caller,
+                            expression,
+                        )
+
+                        candidate_paths.extend(paths)
+
+                        for target_class in target_classes:
+                            methods = by_class_method.get(
+                                (
+                                    target_class["path"],
+                                    target_class["name"],
+                                    method_name,
+                                ),
+                                [],
+                            )
+
+                            candidates.extend(methods)
+
+                        if target_classes:
+                            relationship = (
+                                "imported_class_instance_method"
+                                if class_relation in {
+                                    "imported_class",
+                                    "imported_module_class",
+                                }
+                                else "same_file_class_instance_method"
+                            )
+
+                            import_line = line
+
+                # Imported module-level function calls.
                 if not candidates:
                     for binding in bindings:
                         if (
@@ -2266,9 +2666,10 @@ def _build_call_graph(declarations):
                         ):
                             continue
 
-                        found, paths = imported_module_candidates(
+                        found, paths = imported_module_declarations(
                             binding,
                             call,
+                            "function",
                         )
 
                         if found:
@@ -2283,18 +2684,6 @@ def _build_call_graph(declarations):
                 make_id(item)
                 for item in candidates
             ]
-
-            common = {
-                "caller_id": caller_id,
-                "caller_path": caller_path,
-                "caller_line_start": caller.get("line_start"),
-                "call": call,
-                "call_line": call_line,
-            }
-
-            # --------------------------------------------
-            # One resolved candidate
-            # --------------------------------------------
 
             if len(candidate_ids) == 1:
                 callee = candidates[0]
@@ -2319,10 +2708,6 @@ def _build_call_graph(declarations):
                         "import_line": import_line,
                     })
 
-            # --------------------------------------------
-            # Multiple candidates
-            # --------------------------------------------
-
             elif len(candidate_ids) > 1:
                 ambiguous_calls.append({
                     **common,
@@ -2334,14 +2719,10 @@ def _build_call_graph(declarations):
                     }),
                     "status": "ambiguous",
                     "reason": (
-                        "Multiple declarations match the imported "
-                        "or local call."
+                        "Multiple declarations match the local or "
+                        "imported relationship."
                     ),
                 })
-
-            # --------------------------------------------
-            # No candidate
-            # --------------------------------------------
 
             else:
                 unresolved_calls.append({
@@ -2357,11 +2738,13 @@ def _build_call_graph(declarations):
     return {
         "nodes": nodes,
         "edges": edges,
+        "class_edges": class_edges,
         "unresolved_calls": unresolved_calls,
         "ambiguous_calls": ambiguous_calls,
         "summary": {
             "function_nodes": len(nodes),
             "resolved_edges": len(edges),
+            "class_relationships": len(class_edges),
             "unresolved_calls": len(unresolved_calls),
             "ambiguous_calls": len(ambiguous_calls),
             "resolution_method": (
@@ -2370,7 +2753,6 @@ def _build_call_graph(declarations):
             "code_executed": False,
         },
     }
-
 
 def analyse(snapshot, documentation="", responsibilities=""):
     """
