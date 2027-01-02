@@ -1479,6 +1479,190 @@ function AnalysisOverview({
 }
 
 /* =========================================================
+   STRUCTURED REPOSITORY INTELLIGENCE
+========================================================= */
+
+type StructuredSectionProps = {
+  title: string;
+  description: string;
+  data: unknown;
+  icon?: ReactNode;
+  defaultOpen?: boolean;
+  maxItems?: number;
+};
+
+function StructuredSection({
+  title,
+  description,
+  data,
+  icon,
+  defaultOpen = false,
+  maxItems = 40,
+}: StructuredSectionProps) {
+  const hasArray = Array.isArray(data);
+  const entries = hasArray
+    ? data
+    : data && typeof data === "object"
+      ? Object.entries(data as Record<string, unknown>).map(([key, value]) => ({ key, value }))
+      : [];
+
+  const available = hasArray || (data !== null && typeof data === "object");
+  const visibleEntries = entries.slice(0, maxItems);
+
+  return (
+    <details className="panel repository-data-panel" open={defaultOpen}>
+      <summary className="section-summary">
+        <div>
+          <span className="eyebrow">REPOSITORY INTELLIGENCE</span>
+          <h3>{icon && <span className="repository-data-icon">{icon}</span>}{title}</h3>
+          <p>{description}</p>
+        </div>
+        <span className="count">
+          {available ? `${entries.length} ${hasArray ? "records" : "fields"}` : "Not returned"}
+        </span>
+      </summary>
+
+      {!available ? (
+        <p className="muted">This analysis response does not contain this section.</p>
+      ) : entries.length === 0 ? (
+        <p className="muted">No records were returned for this section.</p>
+      ) : (
+        <div className="repository-data-list">
+          {visibleEntries.map((entry: unknown, index: number) => {
+            const isRecord = entry !== null && typeof entry === "object" && !Array.isArray(entry);
+            const record = isRecord ? entry as Record<string, unknown> : null;
+            const label = record
+              ? String(record.feature ?? record.claim ?? record.name ?? record.path ?? record.key ?? `Record ${index + 1}`)
+              : `Record ${index + 1}`;
+            let rendered = "";
+            try {
+              rendered = JSON.stringify(entry, null, 2);
+            } catch {
+              rendered = String(entry);
+            }
+
+            return (
+              <details className="repository-data-item" key={`${label}-${index}`}>
+                <summary>
+                  <b>{label}</b>
+                  {record?.status !== undefined && (
+                    <span className="pill">{formatValue(record.status)}</span>
+                  )}
+                  {record?.verification_status !== undefined && (
+                    <span className="pill">{formatValue(record.verification_status)}</span>
+                  )}
+                </summary>
+                <pre className="source-excerpt">{rendered.slice(0, 12000)}{rendered.length > 12000 ? "\n… record truncated for display" : ""}</pre>
+              </details>
+            );
+          })}
+          {entries.length > maxItems && (
+            <p className="muted">
+              Showing the first {maxItems} of {entries.length} records to keep this page responsive.
+            </p>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function TestAnalysisSection({ data }: { data: unknown }) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return (
+      <StructuredSection
+        title="Test inspection"
+        description="Static test-file and test-function observations. Tests are not executed by repository inspection."
+        data={data}
+      />
+    );
+  }
+
+  const tests = data as Record<string, unknown>;
+  const paths = Array.isArray(tests.test_paths) ? tests.test_paths : [];
+  const functions = Array.isArray(tests.test_functions) ? tests.test_functions : [];
+  const frameworks = Array.isArray(tests.frameworks_detected) ? tests.frameworks_detected : [];
+
+  return (
+    <details className="panel repository-data-panel">
+      <summary className="section-summary">
+        <div>
+          <span className="eyebrow">REPOSITORY INTELLIGENCE</span>
+          <h3><ClipboardList size={17} /> Test inspection</h3>
+          <p>Static discovery only. No submitted test suite was executed and no coverage was measured.</p>
+        </div>
+        <span className="count">{functions.length || formatValue(tests.test_function_count)} test functions</span>
+      </summary>
+
+      <div className="analysis-metrics">
+        <AnalysisMetric label="Test paths" value={paths.length || tests.test_path_count} />
+        <AnalysisMetric label="Test functions" value={tests.test_function_count ?? functions.length} />
+        <AnalysisMetric label="Assertion indicators" value={tests.assertion_indicators} />
+        <AnalysisMetric label="Execution performed" value={tests.execution_performed} />
+        <AnalysisMetric label="Coverage measured" value={tests.coverage_measured} />
+      </div>
+
+      <div className="technical-detail-list">
+        <div><small>Framework indicators</small><b>{formatValue(frameworks)}</b></div>
+      </div>
+
+      {paths.length > 0 && (
+        <section>
+          <h4>Detected test paths</h4>
+          <ul>{paths.map((path, index) => <li key={`${String(path)}-${index}`}><code>{String(path)}</code></li>)}</ul>
+        </section>
+      )}
+
+      {functions.length > 0 && (
+        <StructuredSection
+          title="Detected test functions"
+          description="Function names and source locations detected statically."
+          data={functions}
+          maxItems={60}
+        />
+      )}
+
+      {tests.limitations !== undefined && (
+        <p className="muted">{formatValue(tests.limitations)}</p>
+      )}
+    </details>
+  );
+}
+
+function CallGraphSection({ analysis }: { analysis: any }) {
+  const graph = analysis?.call_graph;
+  const summary = analysis?.summary || {};
+  const nodes = summary.function_call_graph_nodes ?? graph?.node_count ?? graph?.nodes?.length;
+  const edges = summary.function_call_graph_edges ?? graph?.edge_count ?? graph?.edges?.length;
+
+  return (
+    <details className="panel repository-data-panel">
+      <summary className="section-summary">
+        <div>
+          <span className="eyebrow">RELATIONSHIP ANALYSIS</span>
+          <h3><FolderGit2 size={17} /> Python call graph</h3>
+          <p>Conservative static relationships; an edge does not prove that a call ran at runtime.</p>
+        </div>
+        <span className="count">{nodes ?? "—"} nodes · {edges ?? "—"} edges</span>
+      </summary>
+
+      <div className="analysis-metrics">
+        <AnalysisMetric label="Graph nodes" value={nodes} />
+        <AnalysisMetric label="Graph edges" value={edges} />
+      </div>
+
+      {graph ? (
+        <pre className="source-excerpt">{JSON.stringify(graph, null, 2).slice(0, 20000)}</pre>
+      ) : (
+        <p className="muted">
+          The stored analysis contains graph summary counts when available, but does not include a separate call_graph object. Detailed node and edge records cannot be displayed from this response.
+        </p>
+      )}
+    </details>
+  );
+}
+
+/* =========================================================
    SUBMISSION DETAIL
 ========================================================= */
 
@@ -1789,6 +1973,41 @@ function SubmissionDetail() {
               </div>
             )}
 
+            {/* REPOSITORY INTELLIGENCE DETAILS */}
+
+            <CallGraphSection analysis={analysis} />
+
+            <StructuredSection
+              title="Feature indicators"
+              description="Source-pattern matches are candidate implementation evidence, not proof that a feature works correctly."
+              data={analysis.features}
+              icon={<CheckCircle2 size={17} />}
+            />
+
+            <TestAnalysisSection data={analysis.tests} />
+
+            <StructuredSection
+              title="Student claims"
+              description="Claim-to-source comparisons remain pending evaluator verification; repository patterns do not establish authorship."
+              data={analysis.claims}
+              icon={<ClipboardCheck size={17} />}
+            />
+
+            <StructuredSection
+              title="Architecture observations"
+              description="Candidate architecture observations and their source references."
+              data={analysis.architecture}
+              icon={<Layers size={17} />}
+            />
+
+            <StructuredSection
+              title="Repository declarations"
+              description="Statically detected functions, classes and other declarations. Large lists are limited in the initial view."
+              data={analysis.declarations}
+              icon={<FileSearch size={17} />}
+              maxItems={50}
+            />
+
             {/* SECTION 3: EVIDENCE FINDINGS */}
 
             <div className="panel findings-panel">
@@ -2049,9 +2268,9 @@ function PublicSubmit() {
         );
 
         if (active) setCohort(data);
-      } catch (error: any) {
+      } catch (error: unknown) {
         if (active) {
-          setError(error.message || "Could not load this cohort.");
+          setError(errorText(error, "Could not load this cohort."));
         }
       } finally {
         if (active) setLoading(false);
@@ -2309,12 +2528,18 @@ function PublicSubmit() {
    ROOT APPLICATION
 ========================================================= */
 
+function hasStoredToken(): boolean {
+  try {
+    return Boolean(window.localStorage.getItem("ip_token"));
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const { user, setUser } = useUser();
 
-  const [checking, setChecking] = useState(
-    Boolean(localStorage.getItem("ip_token"))
-  );
+  const [checking, setChecking] = useState(hasStoredToken);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -2337,7 +2562,7 @@ export default function App() {
     );
 
     async function validateSession() {
-      if (!localStorage.getItem("ip_token")) {
+      if (!hasStoredToken()) {
         if (active) setChecking(false);
         return;
       }

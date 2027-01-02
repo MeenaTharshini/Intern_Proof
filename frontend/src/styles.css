@@ -212,3 +212,26 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===== ANALYSIS REVIEW PAGE ===== */
+.rv-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin: 12px 0 20px; overflow-wrap: anywhere; }
+.rv-head p { margin: 0; color: var(--text-2); }
+.rv-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
+.rv-progress progress { width: 180px; }
+.rv-tabs { display: flex; gap: 24px; overflow-x: auto; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+.rv-tabs button { padding: 10px 0; white-space: nowrap; font-weight: 600; color: var(--text-3); background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; box-shadow: none; }
+.rv-tabs button[aria-current="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.rv-split { display: grid; grid-template-columns: 270px minmax(0, 1fr); margin-bottom: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.rv-list { list-style: none; margin: 0; padding: 0; border-right: 1px solid var(--border); }
+.rv-list button { display: grid; justify-content: stretch; gap: 2px; width: 100%; padding: 14px 16px; white-space: normal; text-align: left; font-weight: 400; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+.rv-list button[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.rv-list .done { color: var(--success); }
+.rv-list .todo { color: var(--warning); }
+.rv-finding { padding: 24px; overflow-wrap: anywhere; }
+.rv-finding h4 { margin-top: 20px; }
+.rv-finding .review-actions { margin-top: 24px; }
+.rv-repo { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+@media (max-width: 800px) {
+  .rv-split { grid-template-columns: minmax(0, 1fr); }
+  .rv-list { max-height: 240px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+}
